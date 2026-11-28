@@ -7,15 +7,14 @@ The dashboard and the agent gateway, in one FastAPI app:
 
 Everyone signs in. Admins manage keys, users and settings; operators run
 updates and edit schedules; viewers look. The first visit with no
-accounts asks for the setup code printed in this process's log.
+accounts asks for the setup code printed in the web logs and kept in Postgres,
+so every web process accepts the same one.
 """
 
 from __future__ import annotations
 
 import logging
 import secrets
-import time
-from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -40,8 +39,7 @@ log = logging.getLogger("fleetwright.web")
 # /api/v1 authenticates each request with an API token itself (api.py), never with the session.
 OPEN_PATHS = ("/login", "/setup", "/welcome/", "/static/", "/agent/", "/agentless/", "/api/agent/",
               "/api/v1/", "/healthz")
-_setup_code: list[str] = []
-_failures: dict[str, deque] = defaultdict(deque)
+SETUP_CODE_KEY = "setup_code"
 FAILURE_LIMIT, FAILURE_WINDOW = 5, 15 * 60
 
 
@@ -61,7 +59,7 @@ async def lifespan(_app: FastAPI):
         log.error(security.key_problem())
     bg = await gateway.startup()
     if not await db.fetchval("SELECT COUNT(*) FROM users"):
-        _the_setup_code()
+        await _the_setup_code()
     yield
     for t in bg:
         t.cancel()
@@ -143,12 +141,24 @@ def _sign_in(request: Request, user_id: int) -> None:
         request.session["csrf"] = csrf
 
 
-def _throttled(key: str) -> bool:
-    now = time.monotonic()
-    q = _failures[key]
-    while q and now - q[0] > FAILURE_WINDOW:
-        q.popleft()
-    return len(q) >= FAILURE_LIMIT
+async def _throttled(key: str) -> bool:
+    """Recent failed sign-ins for this address/email, shared by every web process."""
+    row = await db.fetchone(
+        """SELECT COUNT(*) >= %s AS blocked FROM sign_in_failures
+                  WHERE key = %s AND at > NOW() - make_interval(secs => %s)""",
+        FAILURE_LIMIT, key, FAILURE_WINDOW)
+    return bool(row["blocked"])
+
+
+async def _record_failure(key: str) -> None:
+    await db.execute(
+        """WITH pruned AS (DELETE FROM sign_in_failures
+                           WHERE key = %s AND at < NOW() - make_interval(secs => %s))
+           INSERT INTO sign_in_failures (key) VALUES (%s)""", key, FAILURE_WINDOW, key)
+
+
+async def _clear_failures(key: str) -> None:
+    await db.execute("DELETE FROM sign_in_failures WHERE key = %s", key)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -164,16 +174,16 @@ async def login(request: Request):
     email = str(form.get("email", "")).strip().lower()
     nxt = _safe_next(form.get("next"))
     key = f"{request.client.host if request.client else ''}|{email}"
-    if _throttled(key):
+    if await _throttled(key):
         error = "Too many attempts. Wait 15 minutes, or ask an admin for a setup link."
     else:
         row = await db.fetchone("SELECT id, password_hash FROM users WHERE email = %s", email)
         if security.check_password(row["password_hash"] if row else None, str(form.get("password", ""))) and row:
-            _failures.pop(key, None)
+            await _clear_failures(key)
             await db.execute("UPDATE users SET last_login = NOW() WHERE id = %s", row["id"])
             _sign_in(request, row["id"])
             return redirect(nxt)
-        _failures[key].append(time.monotonic())
+        await _record_failure(key)
         error = "That email and password don't match an account."
     return render(request, "login.html", email=email, next=nxt, error=error, http_status=401)
 
@@ -185,20 +195,51 @@ async def logout(request: Request):
     return redirect("/login")
 
 
-def _the_setup_code() -> str:
-    if not _setup_code:
-        code = "-".join(secrets.token_hex(3) for _ in range(3))
-        _setup_code.append(code)
+def _new_setup_code() -> str:
+    return "-".join(secrets.token_hex(3) for _ in range(3))
+
+
+async def _the_setup_code() -> str:
+    """The one-time first-admin code, shared through settings; empty once there are accounts."""
+    row = await db.fetchone("SELECT value FROM settings WHERE key = %s", SETUP_CODE_KEY)
+    if row:
+        return row["value"]
+    if await db.fetchval("SELECT EXISTS (SELECT 1 FROM users)"):
+        return ""
+    code = _new_setup_code()
+    stored = await db.fetchval(
+        """INSERT INTO settings (key, value)
+           SELECT %s, %s WHERE NOT EXISTS (SELECT 1 FROM users)
+           ON CONFLICT (key) DO NOTHING RETURNING value""", SETUP_CODE_KEY, code)
+    if stored is None:
+        # Another process added the code or the first admin while we were reading.
+        row = await db.fetchone("SELECT value FROM settings WHERE key = %s", SETUP_CODE_KEY)
+        stored = row["value"] if row else ""
+    if stored:
         log.warning("First run: no accounts yet. Open the dashboard and enter this setup code "
-                    "to create the first admin: %s", code)
-    return _setup_code[0]
+                    "to create the first admin: %s", stored)
+    return stored
+
+
+async def _create_first_admin(name: str, email: str, password_hash: str) -> int | None:
+    """Only one process can turn a setup code into the first admin, even if several see it."""
+    async with db.transaction() as conn:
+        await conn.execute("SELECT pg_advisory_xact_lock(42424243)")
+        row = await (await conn.execute("SELECT EXISTS (SELECT 1 FROM users) AS any_user")).fetchone()
+        if row["any_user"]:
+            return None
+        row = await (await conn.execute(
+            """INSERT INTO users (email, name, role, password_hash, last_login)
+               VALUES (lower(%s), %s, 'admin', %s, NOW()) RETURNING id""",
+            email, name, password_hash)).fetchone()
+        return row["id"]
 
 
 @app.get("/setup", response_class=HTMLResponse)
 async def setup_page(request: Request):
     if await db.fetchval("SELECT EXISTS (SELECT 1 FROM users)"):
         return redirect("/login")
-    _the_setup_code()
+    await _the_setup_code()
     return render(request, "setup.html", form={}, error=None)
 
 
@@ -207,7 +248,9 @@ async def setup(request: Request):
     if await db.fetchval("SELECT EXISTS (SELECT 1 FROM users)"):
         return redirect("/login")
     form = await form_data(request)
-    code = _the_setup_code()
+    code = await _the_setup_code()
+    if not code:
+        return redirect("/login")        # someone else has already set up the first admin
     error = None
     if not secrets.compare_digest(str(form.get("code", "")).strip().lower(), code):
         error = "That isn't the setup code. It's in the web container's log."
@@ -217,12 +260,12 @@ async def setup(request: Request):
         error = security.password_problem(str(form.get("password", "")))
     if error:
         return render(request, "setup.html", form=form, error=error, http_status=400)
-    uid = await db.fetchval(
-        """INSERT INTO users (email, name, role, password_hash, last_login)
-           VALUES (lower(%s), %s, 'admin', %s, NOW()) RETURNING id""",
-        str(form["email"]).strip(), str(form["name"]).strip(), security.hash_password(str(form["password"])))
+    uid = await _create_first_admin(
+        str(form["name"]).strip(), str(form["email"]).strip(), security.hash_password(str(form["password"])))
+    if uid is None:
+        return redirect("/login")        # another process created the first admin first
     await db.audit(str(form["name"]).strip(), "Created the first admin account")
-    _setup_code.clear()
+    await db.execute("DELETE FROM settings WHERE key = %s", SETUP_CODE_KEY)
     _sign_in(request, uid)
     flash(request, "Your admin account is ready. Next: add an SSH key or an enrolment token, then hosts.")
     return redirect("/settings/keys")
