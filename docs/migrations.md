@@ -34,6 +34,13 @@ migration in `_yoyo_migration`, so they run exactly once. The old
 There are deliberately **no `.rollback.sql` files**: migrations are forward
 only. If a release has to be undone, restore the encrypted backup rather than
 dropping tables; see [the README](../README.md#backups-and-the-secret-key).
+Take a backup before upgrading to a release that adds migrations.
+
+If a process is killed in the middle of a migration, yoyo can leave a row in
+`yoyo_lock`; later starts wait 60 seconds for it and then fail. Once no
+FleetWright process is running, clear it with
+`yoyo --no-config-file break-lock -d '…'` (same database URL as below) and
+start again.
 
 ## Inspecting migrations
 
