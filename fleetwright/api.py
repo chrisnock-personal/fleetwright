@@ -287,6 +287,7 @@ class HostEdit(Body):
     group_id: Optional[int] = None
     tags: Optional[list[str]] = None
     held: Optional[list[str]] = Field(None, description='"Never install" package patterns')
+    manage_snaps: Optional[bool] = Field(None, description="Hold snapd's auto-refreshes; FleetWright installs snaps")
 
 
 @api.patch("/hosts/{host_id}", tags=["hosts"], summary="Change a host; only the fields sent change")

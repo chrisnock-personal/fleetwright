@@ -51,9 +51,11 @@ def selection_sql(selection: dict, with_held: bool) -> tuple[str, list]:
         if "kernel" in kinds:
             take.append("p.is_kernel")
         if "bugfix" in kinds:
-            take.append("(p.kind = 'bugfix' AND NOT p.is_security)")
+            take.append("(p.kind = 'bugfix' AND NOT p.is_security AND p.source <> 'snap')")
         if "enhancement" in kinds:
             take.append("p.kind = 'enhancement'")
+        if "snaps" in kinds:
+            take.append("p.source = 'snap'")
         where.append("(" + " OR ".join(take) + ")")
     return " AND ".join(where), args
 
