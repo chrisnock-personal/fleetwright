@@ -42,7 +42,9 @@ No code is piped over SSH any more.
 ## What the installer does
 
 - Fetches `/agentless/pkgops.py` and checks its SHA-256 against the checksum
-  embedded in the served installer. A bad download changes nothing.
+  embedded in the served installer. A bad download changes nothing. Both come
+  from the same server, so this guards against corruption, not a compromised
+  server; the pinned TLS key authenticates the server.
 - Syntax-checks the file, then moves it atomically to
   `/opt/fleetwright-agentless/pkgops.py`, mode `0755`, owned by root, in a
   root-owned directory.
