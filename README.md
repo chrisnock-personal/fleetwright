@@ -36,7 +36,9 @@ the browser warns once: check that the fingerprint matches the one in the
 1. **Settings → SSH keys**: generate or paste a key for agentless hosts.
 2. **Hosts → Add SSH hosts**: one per line, `name address[:port]`.
 3. Or **Settings → Agents**: create an enrolment token and run the install
-   command it shows on each host.
+   command it shows on each host. The agent is also packaged for PyPI
+   (`pip install fleetwright-agent` once published) for hosts where pip is the better fit; see
+   [agent/README.md](agent/README.md).
 
 Ports: 8443 serves HTTPS (dashboard and agent gateway), 8080 only redirects
 to it. Both are bound to localhost unless `HTTPS_EXPOSE` / `HTTP_EXPOSE` say
@@ -159,7 +161,8 @@ one. The task finishes when the agent reconnects as the new version, and fails
 if it hasn't within `FLEETWRIGHT_REBOOT_WAIT`; there is no automatic rollback,
 so a host whose new agent won't start needs the install command run again.
 Agents older than 0.3.0 can't update themselves: run the install command on
-them once.
+them once. Agents installed from PyPI update themselves the same way, inside
+their own `site-packages`; see [agent/README.md](agent/README.md).
 
 ## API
 
@@ -175,7 +178,8 @@ Events, and retries are safe with an `Idempotency-Key`. Reference, examples and
 every endpoint with its role: [docs/api.md](docs/api.md), and
 `/api/v1/docs` on your own server.
 
-**`fw`**, the command-line client, wraps it: `pipx install ./cli`, then
+**`fw`**, the command-line client, wraps it: `pipx install fleetwright-cli`
+(once published; or `pipx install ./cli` from a checkout), then
 `fw login --url https://fleetwright:8443` and, for example,
 `fw run apply --group web --kinds security --batch 10% --canary --yes --wait`.
 JSON output, stable exit codes and `--dry-run` make it safe to script, or to hand
@@ -315,7 +319,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 `requirements.txt` has the version ranges; the image installs `requirements.lock`,
 the exact versions resolved from them inside the image's base and checked with
 `pip-audit -r requirements.lock --no-deps --disable-pip`. Its header says how to
-refresh it. The agent and `fw` need nothing from PyPI.
+refresh it. The server needs nothing from PyPI. The agent and `fw` are packaged
+for separate publication as `fleetwright-agent` and `fleetwright-cli`, each with its own
+`pyproject.toml`; [docs/release.md](docs/release.md) has the release procedure.
 
 The Postgres schema is versioned SQL in `fleetwright/migrations/`, applied by
 [yoyo-migrations](https://ollycope.com/software/yoyo/latest/) when the web or

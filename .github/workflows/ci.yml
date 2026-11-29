@@ -27,6 +27,24 @@ jobs:
       - run: python -m pyflakes fleetwright agent cli tests
       - run: python -m pytest -q
 
+  packages:
+    name: Packages build and install
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build agent
+      - run: python -m build cli
+      - run: python -m twine check agent/dist/* cli/dist/*
+      - run: pip install agent/dist/*.whl cli/dist/*.whl
+      - run: |
+          fw --version
+          fleetwright-agent >/dev/null || test $? -eq 2
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-24.04
