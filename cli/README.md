@@ -64,6 +64,42 @@ Hosts, groups and SSH keys can be given by name or number. Every command has
   a second run. Give your own with `--idempotency-key` to make a whole retried
   job safe.
 
+## MCP server for AI assistants
+
+`fw mcp` is a Model Context Protocol server on stdio: one JSON-RPC 2.0 message
+per line, with no SDK or extra dependency. It uses the same profile and token
+as the rest of `fw` (including certificate pinning). Point an MCP client at it:
+
+```json
+{
+  "mcpServers": {
+    "fleetwright": {
+      "command": "fw",
+      "args": ["mcp"],
+      "env": {"FW_URL": "https://fleetwright:8443", "FW_TOKEN": "fwt_…"}
+    }
+  }
+}
+```
+
+Its five typed tools are `list_hosts`, `show_pending_updates`, `preview_run`,
+`start_run` and `follow_run`; each returns both text and `structuredContent`.
+The server asks `/me` on every call, so the token's role is the boundary:
+viewer tokens can list, inspect, preview and follow, but `start_run` refuses
+them before anything is sent to a host. `preview_run` is a dry run through the
+API's preview endpoint and returns a short-lived `preview_id`. `start_run`
+accepts only that id, sends the same request that was previewed with an
+`Idempotency-Key`, and repeats the original run instead of starting a second
+one if called again. The id pins the request, not the result: without `pick`,
+a run also includes packages that became pending after the preview. Preview
+ids are bound to the token, expire after 15 minutes, and are lost when the
+server restarts. `follow_run` reads the run's events until it ends, capped by
+`max_events` (logs are optional).
+
+Host logs, package names and other text from `show_pending_updates` and
+`follow_run` come from managed hosts, and the assistant reads them as
+untrusted input. Give the assistant a viewer token unless it must start runs.
+
 ## Profiles and completion
 
 `fw login --profile prod --url …` adds another server. Pick one with

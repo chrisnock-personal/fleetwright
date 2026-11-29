@@ -178,7 +178,9 @@ every endpoint with its role: [docs/api.md](docs/api.md), and
 `fw login --url https://fleetwright:8443` and, for example,
 `fw run apply --group web --kinds security --batch 10% --canary --yes --wait`.
 JSON output, stable exit codes and `--dry-run` make it safe to script, or to hand
-to an AI agent with a viewer token. See [cli/README.md](cli/README.md).
+to an AI agent with a viewer token. `fw mcp` also gives AI assistants typed
+tools over MCP, with the token's role as the boundary and a dry run before any
+run can start. See [cli/README.md](cli/README.md).
 
 ## Agentless hosts
 
