@@ -373,9 +373,17 @@ async def record_scan(host_id: int, result: dict) -> None:
             await conn.execute("UPDATE hosts SET os_holds = %s WHERE id = %s",
                                (list(result["os_holds"] or []), host_id))
         if "snapd" in result:
-            # A one-shot release has been honoured by this scan; don't unhold again.
-            await conn.execute("UPDATE hosts SET snapd = %s, snap_release_pending = FALSE WHERE id = %s",
-                               (J(result["snapd"]), host_id))
+            snapd = result["snapd"] or {}
+            release = snapd.get("release") if isinstance(snapd, dict) else None
+            # Older agents don't report a release result: keep their previous
+            # behaviour. New agents clear the flag only after a successful release.
+            released = not isinstance(release, dict) or bool(release.get("released"))
+            if released:
+                await conn.execute("UPDATE hosts SET snapd = %s, snap_release_pending = FALSE WHERE id = %s",
+                                   (J(result["snapd"]), host_id))
+            else:
+                await conn.execute("UPDATE hosts SET snapd = %s WHERE id = %s",
+                                   (J(result["snapd"]), host_id))
     # Ubuntu severities come from Canonical's feed. Do it after recording so a
     # slow feed never holds up the scan, the agent's session or a run's window.
     if any(p.get("is_security") and not p.get("severity") for p in pending):

@@ -73,7 +73,7 @@ def snapd(monkeypatch):
 def _snap(name="lxd", current="100", available="101", snap_type="app"):
     return {"name": name, "arch": "", "current": current, "available": available,
             "source": "snap", "channel": "5.21/stable", "current_channel": "5.21/stable",
-            "is_security": False, "is_kernel": snap_type == "os", "kind": "snaps",
+            "is_security": False, "is_kernel": snap_type == "kernel", "kind": "snaps",
             "severity": None, "advisory": None, "services": [f"{name}.daemon"],
             "snap_services": [f"{name}.daemon"], "snap_type": snap_type}
 
@@ -107,7 +107,7 @@ def test_scan_lists_snaps_with_revisions_channels_and_services(snapd):
          "services": [], "snap_type": "app"},
         {"name": "core22", "arch": "", "current": "1500", "available": "1501", "source": "snap",
          "channel": "latest/stable", "current_channel": "latest/stable", "is_security": False,
-         "is_kernel": True, "kind": "snaps", "severity": None, "advisory": None,
+         "is_kernel": False, "kind": "snaps", "severity": None, "advisory": None,
          "services": [], "snap_type": "os"},
         {"name": "lxd", "arch": "", "current": "100", "available": "101", "source": "snap",
          "channel": "5.21/stable", "current_channel": "5.21/stable", "is_security": False,
@@ -127,13 +127,15 @@ def test_scan_reports_held_snaps_and_a_hold_snapd_set(snapd):
     assert not pkgops._hold_forever("2026-12-01T00:00:00Z")
 
 
-def test_managing_snaps_holds_auto_refreshes(snapd, monkeypatch):
+def test_managing_snaps_holds_auto_refreshes_and_marks_the_hold(snapd, monkeypatch, tmp_path):
+    marker = tmp_path / "snap-hold"
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
     calls = []
     monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
     result = pkgops.snap_scan(_quiet, manage_snaps=True)
     assert calls == [["refresh", "--hold"]]
     assert result["managed"] and result["managed_hold"]
-    assert result["refresh"]["hold"] == "forever"
+    assert result["refresh"]["hold"] == "forever" and marker.exists()
 
 
 def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch):
@@ -146,21 +148,49 @@ def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch):
     assert result["managed"] and result["managed_hold"]
 
 
-def test_turning_management_off_releases_the_hold_once(snapd, monkeypatch):
+def test_turning_management_off_releases_the_hold_once(snapd, monkeypatch, tmp_path):
     snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
                                                                         hold="2316-01-01T00:00:00Z"))
+    marker = tmp_path / "snap-hold"
+    marker.write_text("FleetWright hold\n")
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
     calls = []
     monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
     result = pkgops.snap_scan(_quiet, release_snaps=True)
-    assert calls == [["refresh", "--unhold"]]
+    assert calls == [["refresh", "--unhold"]] and not marker.exists()
     assert not result["managed"] and not result["managed_hold"]
-    assert result["refresh"]["hold"] == ""
+    assert result["refresh"]["hold"] == "" and result["release"] == {"requested": True, "released": True}
+
+
+def test_an_admins_own_hold_is_never_released(snapd, monkeypatch, tmp_path):
+    snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
+                                                                        hold="2316-01-01T00:00:00Z"))
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(tmp_path / "no-marker"))
+    calls = []
+    monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
+    result = pkgops.snap_scan(_quiet, release_snaps=True)
+    assert calls == []
+    assert result["refresh"]["hold"] == "2316-01-01T00:00:00Z"
+    assert result["release"] == {"requested": True, "released": False}
+
+
+def test_a_failed_release_keeps_the_marker_and_reports_failure(snapd, monkeypatch, tmp_path):
+    marker = tmp_path / "snap-hold"
+    marker.write_text("FleetWright hold\n")
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
+    def fail(_args, _log=None):
+        raise pkgops.OpError("snapd busy")
+    monkeypatch.setattr(pkgops, "snap_cli", fail)
+    result = pkgops.snap_scan(_quiet, release_snaps=True)
+    assert marker.exists() and "couldn't release" in result["error"]
+    assert result["release"]["released"] is False
 
 
 def test_hosts_without_snapd_are_quiet(tmp_path, monkeypatch):
     monkeypatch.setattr(pkgops, "SNAPD_SOCKET", str(tmp_path / "missing.socket"))
     result = pkgops.snap_scan(_quiet, manage_snaps=True)
-    assert result == {"present": False, "pending": [], "held": [], "refresh": {}, "managed": True}
+    assert result == {"present": False, "pending": [], "held": [], "refresh": {},
+                      "release": {"requested": False, "released": False}, "managed": True}
 
 
 def test_scan_puts_snaps_in_the_result_without_losing_package_updates(snapd, monkeypatch):
@@ -176,7 +206,7 @@ def test_scan_puts_snaps_in_the_result_without_losing_package_updates(snapd, mon
     assert [(p["name"], p["source"]) for p in result["pending"]] == [
         ("curl", "apt"), ("certbot", "snap"), ("core22", "snap"), ("lxd", "snap")]
     assert result["pending_count"] == 4 and result["security_count"] == 1
-    assert result["reboot_required"] is True      # core22
+    assert result["reboot_required"] is False     # a pending core snap is not a reboot
     assert result["snapd"]["present"] and result["snapd"]["refresh"]["timer"] == "daily"
 
 
@@ -196,6 +226,12 @@ def test_select_snaps_as_a_kind_and_pin_by_revision():
     assert chosen == []
 
 
+def test_install_everything_skips_snaps_when_snap_management_is_off():
+    chosen, skipped = pkgops.select([_snap()], {"mode": "all", "manage_snaps": False})
+    assert chosen == []
+    assert skipped[0]["why"] == "snap management is off"
+
+
 def test_select_refuses_an_odd_snap_revision():
     with pytest.raises(pkgops.OpError, match="odd snap name or revision"):
         pkgops.select([_snap(available="--revision=9")], {"mode": "all"})
@@ -213,14 +249,19 @@ def _fake_apply(monkeypatch, snap):
     """Only the scan/install parts of an apply: no package manager or snapd needed."""
     scans = []
     installs = []
-    revisions = iter([{"lxd": "100", "core22": "1500"}, {"lxd": "101", "core22": "1501"}] * 4)
+    revision_calls = [0]
+
+    def revisions():
+        i = revision_calls[0]
+        revision_calls[0] += 1
+        return {snap["name"]: snap["current"] if i % 2 == 0 else snap["available"]}
     monkeypatch.setattr(pkgops, "family", lambda: "apt")
     monkeypatch.setattr(pkgops, "apt_scan", lambda log, refresh: [])
     monkeypatch.setattr(pkgops, "apt_reboot_required", lambda: False)
     monkeypatch.setattr(pkgops, "apt_holds", lambda: [])
     monkeypatch.setattr(pkgops, "auto_updates", lambda fam: [])
     monkeypatch.setattr(pkgops, "facts", lambda: {})
-    monkeypatch.setattr(pkgops, "snap_revisions", lambda: next(revisions))
+    monkeypatch.setattr(pkgops, "snap_revisions", revisions)
     monkeypatch.setattr(pkgops, "snap_install", lambda chosen, log: installs.append(chosen))
     monkeypatch.setattr(pkgops, "snap_scan",
                         lambda log, manage_snaps=False, release_snaps=False: scans.append(manage_snaps) or
@@ -238,8 +279,14 @@ def test_apply_refreshes_a_snap_and_records_the_revision_change(monkeypatch):
     assert result["planned"] == 1 and not result["reboot_required"]
 
 
-def test_a_core_snap_refresh_marks_the_host_as_needing_a_reboot(monkeypatch):
+def test_a_core_snap_refresh_does_not_mark_the_host_as_needing_a_reboot(monkeypatch):
     _fake_apply(monkeypatch, _snap("core22", "1500", "1501", "os"))
+    result = pkgops.op_apply({"mode": "kinds", "kinds": ["snaps"]}, _quiet)
+    assert result["reboot_required"] is False
+
+
+def test_a_kernel_snap_refresh_marks_the_host_as_needing_a_reboot(monkeypatch):
+    _fake_apply(monkeypatch, _snap("pc-kernel", "1500", "1501", "kernel"))
     result = pkgops.op_apply({"mode": "kinds", "kinds": ["snaps"]}, _quiet)
     assert result["reboot_required"] is True
 
@@ -286,6 +333,15 @@ def test_record_scan_stores_the_snap_source_channel_and_services(monkeypatch):
     snapd_update = [(sql, args) for sql, args in fake.statements if "snapd" in sql]
     assert len(snapd_update) == 1 and snapd_update[0][1][0][0].obj == snapd
     assert snapd_update[0][1][0][1] == 7
+
+
+def test_a_failed_snap_release_keeps_the_pending_flag(monkeypatch):
+    fake = FakeDB()
+    monkeypatch.setattr(fleet, "db", fake)
+    asyncio.run(fleet.record_scan(7, {"snapd": {"present": True,
+                                                "release": {"requested": True, "released": False}}}))
+    snapd_updates = [(sql, args) for sql, args in fake.statements if "snapd =" in sql]
+    assert len(snapd_updates) == 1 and "snap_release_pending" not in snapd_updates[0][0]
 
 
 def test_record_changes_keeps_the_source_of_a_snap_refresh(monkeypatch):
@@ -336,6 +392,12 @@ def test_switching_snap_management_on_and_off_queues_a_scan(monkeypatch):
     asyncio.run(actions.hosts.edit(who, 1, manage_snaps=False))
     assert db.host["manage_snaps"] is False and db.host["snap_release_pending"] is True
     assert queued == [[1], [1]]
+
+
+def test_install_everything_preview_ignores_snaps_on_unmanaged_hosts():
+    where, args = actions.schedules.selection_sql({"mode": "all"}, False)
+    assert "(p.source <> 'snap' OR h.manage_snaps)" in where
+    assert "manage_snaps" in where and not args
 
 
 def test_snaps_are_a_selectable_policy_kind():

@@ -32,6 +32,10 @@ def selection_sql(selection: dict, with_held: bool) -> tuple[str, list]:
         return f"p.name ~ ANY(ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest({param}) g))"
 
     where = ["p.current IS NOT NULL"]
+    if selection.get("mode", "all") == "all":
+        # An install-everything policy only touches snaps when FleetWright holds
+        # snapd's auto-refreshes on that host; otherwise they are not ours to install.
+        where.append("(p.source <> 'snap' OR h.manage_snaps)")
     if with_held:
         where.append("NOT p.name ~ ANY(h.held_re)")
     args: list = []
@@ -61,14 +65,17 @@ def selection_sql(selection: dict, with_held: bool) -> tuple[str, list]:
 
 
 async def _preview_python(host_ids: list[int], selection: dict) -> tuple[int, int, int]:
-    rows = await db.fetch("""SELECT p.*, h.held FROM pending_updates p JOIN hosts h ON h.id = p.host_id
-                              WHERE p.host_id = ANY(%s)""", host_ids)
+    rows = await db.fetch("""SELECT p.*, h.held, h.manage_snaps
+                                FROM pending_updates p JOIN hosts h ON h.id = p.host_id
+                               WHERE p.host_id = ANY(%s)""", host_ids)
     by_host: dict[int, list] = {}
     for r in rows:
         by_host.setdefault(r["host_id"], []).append(r)
     updates = affected = kernel_hosts = 0
     for pend in by_host.values():
-        chosen, _ = pkgops.select(pend, selection, pend[0]["held"] or [])
+        sel = dict(selection)
+        sel["manage_snaps"] = bool(pend[0]["manage_snaps"])
+        chosen, _ = pkgops.select(pend, sel, pend[0]["held"] or [])
         if chosen:
             affected += 1
             updates += len(chosen)
@@ -80,10 +87,12 @@ async def _count_selection(host_ids: list[int], selection: dict, with_held: bool
     """Count one partition of the target: hosts with a never-install list, or without one."""
     where, args = selection_sql(selection, with_held)
     if with_held:
-        cte = f"""WITH h AS (SELECT id, ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest(held) g) AS held_re
+        cte = f"""WITH h AS (SELECT id, manage_snaps,
+                                    ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest(held) g) AS held_re
                              FROM hosts WHERE id = ANY(%s) AND cardinality(held) > 0)"""
     else:
-        cte = """WITH h AS (SELECT id FROM hosts WHERE id = ANY(%s) AND cardinality(held) = 0)"""
+        cte = """WITH h AS (SELECT id, manage_snaps FROM hosts
+                             WHERE id = ANY(%s) AND cardinality(held) = 0)"""
     row = await db.fetchone(
         f"""{cte}
                 SELECT COUNT(*) AS updates, COUNT(DISTINCT p.host_id) AS affected,
