@@ -23,7 +23,8 @@ def _week_strip(policies: list[dict], bookings: list[dict]) -> list[dict]:
     days = [{"date": start + timedelta(days=i), "slots": []} for i in range(7)]
     end = start + timedelta(days=7)
     for p in policies:
-        if not p["enabled"]:
+        # ASAP policies have no calendar slot to put on the strip (#11).
+        if not p["enabled"] or p["repeat"] == "asap":
             continue
         t = datetime.now(timezone.utc)   # what's still to come, not what already ran today
         at = p["at_time"] if isinstance(p["at_time"], time) else time.fromisoformat(p["at_time"])
@@ -62,7 +63,8 @@ async def schedules(request: Request):
 NEW_POLICY = {"id": None, "name": "", "enabled": False, "target": {"groups": [], "tags": [], "exclude_tags": []},
               "selection": {"mode": "kinds", "kinds": ["security"], "min_severity": "", "include": [], "exclude": []},
               "repeat": "daily", "weekdays": [6], "monthday": 1, "at_time": time(2, 0), "window_minutes": 120,
-              "batch_size": 0, "batch_percent": 10, "canary": False, "max_failures": 2, "reboot": "if_needed"}
+              "max_hours": 4, "batch_size": 0, "batch_percent": 10, "canary": False, "max_failures": 2,
+              "reboot": "if_needed"}
 
 
 async def _policy_page(request: Request, p: dict, errors: Optional[list] = None, status: int = 200):
@@ -114,6 +116,7 @@ def policy_from_form(form: dict) -> dict:
         "weekdays": [int(d) for d in as_list(form.get("weekdays")) if d.isdigit() and int(d) < 7],
         "monthday": _int(form.get("monthday"), 1, 1, 28), "at_time": str(form.get("at_time", "02:00")),
         "window_minutes": _int(form.get("window_minutes"), 120, 15, 24 * 60),
+        "max_hours": _int(form.get("max_hours"), 4, 1, 72),
         "batch_size": _int(form.get("batch_size"), 10, 1, 100000) if batch_mode == "count" else 0,
         "batch_percent": _int(form.get("batch_percent"), 10, 1, 100) if batch_mode == "percent" else 0,
         "canary": form.get("canary") == "1", "max_failures": _int(form.get("max_failures"), 2, 0, 100000),

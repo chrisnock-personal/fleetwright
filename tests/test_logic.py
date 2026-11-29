@@ -146,6 +146,25 @@ def test_describe_policy():
     assert describe(p) == "Mon, Sun 03:00, 1.5 h window"
 
 
+def test_describe_asap_policy():
+    assert describe({"repeat": "asap", "max_hours": 8}) == \
+        "As soon as a critical update is found (within 8 h)"
+
+
+def test_asap_policy_must_include_security():
+    from fleetwright.actions.core import ActionError
+    from fleetwright.actions.schedules import check_policy
+
+    p = {"name": "critical", "target": {"all": True}, "selection": {"mode": "kinds", "kinds": ["security"]},
+         "repeat": "asap", "max_hours": 8}
+    assert check_policy(p)["max_hours"] == 8
+    with pytest.raises(ActionError, match="has to pick security"):
+        check_policy(dict(p, selection={"mode": "kinds", "kinds": ["bugfix"]}))
+    # An invalid selection must not crash validation before it can report it.
+    with pytest.raises(ActionError):
+        check_policy(dict(p, selection={"mode": "nonsense"}))
+
+
 def test_batches():
     assert batches_for(5, 0, False) == [0, 0, 0, 0, 0]
     assert batches_for(5, 2, False) == [0, 0, 1, 1, 2]

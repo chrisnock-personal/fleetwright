@@ -130,7 +130,7 @@ async def preview(who: Principal, target: dict, selection: dict) -> dict:
 # ─── Policies ───────────────────────────────────────────────────────────────
 
 POLICY_FIELDS = ["name", "enabled", "target", "selection", "repeat", "weekdays", "monthday", "at_time",
-                 "window_minutes", "batch_size", "batch_percent", "canary", "max_failures", "reboot"]
+                 "window_minutes", "max_hours", "batch_size", "batch_percent", "canary", "max_failures", "reboot"]
 
 
 def _policy_out(p: dict) -> dict:
@@ -198,8 +198,12 @@ def check_policy(p: dict) -> dict:
             errors.append("The start time should look like 02:00.")
     p["at_time"] = at
     p["repeat"] = p.get("repeat") or "daily"
-    if p["repeat"] not in ("daily", "weekly", "monthly"):
-        errors.append("repeat is daily, weekly or monthly.")
+    if p["repeat"] not in ("daily", "weekly", "monthly", "asap"):
+        errors.append("repeat is daily, weekly, monthly or asap.")
+    p["max_hours"] = max(1, min(72, int(p.get("max_hours") or 4)))
+    if p["repeat"] == "asap" and (p.get("selection", {}).get("mode", "all") == "kinds"
+                                  and "security" not in (p["selection"].get("kinds") or [])):
+        errors.append("An asap policy has to pick security updates, including critical ones.")
     p["weekdays"] = sorted({int(d) for d in p.get("weekdays") or [] if 0 <= int(d) < 7})
     if p["repeat"] == "weekly" and not p["weekdays"]:
         errors.append("Pick at least one day of the week.")
@@ -224,7 +228,8 @@ async def save_policy(who: Principal, policy: dict, policy_id: Optional[int] = N
     p = check_policy(policy)
     if policy_id:
         await _policy(policy_id)
-    nxt = next_run(p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
+    nxt = None if p["repeat"] == "asap" else next_run(
+        p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
     vals = [J(p[c]) if c in ("target", "selection") else p[c] for c in POLICY_FIELDS]
     try:
         if policy_id:
@@ -249,7 +254,8 @@ async def save_policy(who: Principal, policy: dict, policy_id: Optional[int] = N
 async def set_enabled(who: Principal, policy_id: int, enabled: bool) -> dict:
     """Switch a policy on or off."""
     p = await _policy(policy_id)
-    nxt = next_run(p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
+    nxt = None if p["repeat"] == "asap" else next_run(
+        p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
     await db.execute("UPDATE policies SET enabled = %s, next_run_at = %s WHERE id = %s", enabled, nxt, policy_id)
     await db.audit(who.actor, f"Turned policy {p['name']} {'on' if enabled else 'off'}")
     return {"enabled": enabled, "name": p["name"]}

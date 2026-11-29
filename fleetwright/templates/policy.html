@@ -9,7 +9,7 @@
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/schedules">Schedules</a><span aria-hidden="true">/</span><span>{{ p.name or 'New policy' }}</span></nav>
   <div class="page-head">
     <div><h1>{{ p.name or 'New auto-install policy' }}</h1>
-      <p>Installs the kinds of update you choose, by itself, in a window that repeats. Times in UTC.</p></div>
+      <p>Installs the kinds of update you choose, by itself, either in a repeating window or as soon as a critical security update is found. Times in UTC.</p></div>
     {% if p.id and may('policies.run_now') %}
     <form class="actions-row" method="post" action="/schedules/policies/{{ p.id }}/action">
       {{ csrf_field() }}
@@ -71,19 +71,22 @@
       <fieldset class="field">
         <legend>Repeats</legend>
         <div class="radios" style="margin-top:6px">
-          {% for v, t in [("daily", "Daily"), ("weekly", "Weekly"), ("monthly", "Monthly")] %}
+          {% for v, t in [("daily", "Daily"), ("weekly", "Weekly"), ("monthly", "Monthly"), ("asap", "As soon as released (critical only)")] %}
           <label><input type="radio" name="repeat" value="{{ v }}" {{ 'checked' if p.repeat == v }}> {{ t }}</label>
           {% endfor %}
         </div>
       </fieldset>
       <div class="form-grid">
+        <div class="field" data-show-if="repeat=asap"><label for="max_hours">Install within</label>
+          <select id="max_hours" name="max_hours">{% for h, t in [(1, "1 hour"), (2, "2 hours"), (4, "4 hours"), (8, "8 hours"), (24, "24 hours"), (72, "3 days")] %}<option value="{{ h }}" {{ 'selected' if (p.max_hours or 4) == h }}>{{ t }}</option>{% endfor %}</select>
+          <span class="help">A critical security update found by a scan starts a run straight away, if one of these is still left.</span></div>
         <fieldset class="field wide" data-show-if="repeat=weekly">
           <legend>On these days</legend>
           <div class="radios">{% for d in weekdays %}<label><input type="checkbox" name="weekdays" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in (p.weekdays or []) }}> {{ d }}</label>{% endfor %}</div>
         </fieldset>
         <div class="field" data-show-if="repeat=monthly"><label for="monthday">Day of the month</label><input class="input short" id="monthday" name="monthday" value="{{ p.monthday or 1 }}" inputmode="numeric"><span class="help">1 to 28</span></div>
-        <div class="field"><label for="at_time">Window opens (UTC)</label><input class="input short mono" id="at_time" name="at_time" type="time" value="{{ p.at_time.strftime('%H:%M') }}"></div>
-        <div class="field"><label for="window_minutes">Window length</label>
+        <div class="field" data-show-if="repeat!=asap"><label for="at_time">Window opens (UTC)</label><input class="input short mono" id="at_time" name="at_time" type="time" value="{{ p.at_time.strftime('%H:%M') }}"></div>
+        <div class="field" data-show-if="repeat!=asap"><label for="window_minutes">Window length</label>
           <select id="window_minutes" name="window_minutes">{% for m, t in [(30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (180, "3 hours"), (240, "4 hours"), (360, "6 hours"), (480, "8 hours")] %}<option value="{{ m }}" {{ 'selected' if p.window_minutes == m }}>{{ t }}</option>{% endfor %}</select>
           <span class="help">No new host starts after the window closes.</span></div>
       </div>
