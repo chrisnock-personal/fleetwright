@@ -73,7 +73,7 @@ class FakeConn:
         if "SELECT EXISTS (SELECT 1 FROM users)" in sql:
             return _Cursor({"any_user": bool(self.db.users)})
         if "INSERT INTO users" in sql:
-            email, name, password_hash = args
+            (email, name, password_hash), = args   # psycopg takes one parameter tuple
             self.db.users.append({"id": len(self.db.users) + 1, "email": email.lower(), "name": name,
                                   "password_hash": password_hash})
             return _Cursor({"id": len(self.db.users)})

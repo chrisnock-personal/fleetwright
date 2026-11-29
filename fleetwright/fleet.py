@@ -455,9 +455,10 @@ async def record_scan(host_id: int, result: dict) -> None:
                         "unowned_hold_notified = FALSE WHERE id = %s", (host_id,))
                 elif snapd.get("unowned_hold"):
                     # Report once per occurrence, not on every periodic scan.
-                    names = await conn.fetch(
+                    names = await (await conn.execute(
                         """UPDATE hosts SET unowned_hold_notified = TRUE
-                           WHERE id = %s AND NOT unowned_hold_notified RETURNING name""", host_id)
+                           WHERE id = %s AND NOT unowned_hold_notified RETURNING name""",
+                        (host_id,))).fetchall()
                     if names:
                         unowned_report = names[0]["name"]
                 elif snapd.get("legacy_hold_adopted"):

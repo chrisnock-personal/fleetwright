@@ -345,6 +345,14 @@ def test_a_kernel_snap_refresh_marks_the_host_as_needing_a_reboot(monkeypatch):
     assert result["reboot_required"] is True
 
 
+class _Cursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def fetchall(self):
+        return self.rows
+
+
 class FakeDB:
     """The queries record_scan / record_changes make, captured in memory."""
 
@@ -368,6 +376,9 @@ class FakeDB:
 
     async def execute(self, sql, *args):
         self.statements.append((sql, args))
+        # psycopg's execute returns a cursor; the unowned-hold UPDATE reads its rows.
+        if "unowned_hold_notified = TRUE" in sql:
+            return _Cursor(await self.fetch(sql, *args))
         return 1
 
     async def executemany(self, sql, rows):
@@ -619,3 +630,20 @@ def test_agent_learns_the_servers_snap_setting_from_a_scan_task(monkeypatch):
     asyncio.run(conn.run_op(2, "scan", {"manage_snaps": True, "adopt_legacy_hold": True,
                                         "release_unowned_hold": True}))
     assert calls[-1]["adopt_legacy_hold"] and calls[-1]["release_unowned_hold"]
+
+
+def test_agentless_scan_cli_forwards_all_four_snap_args(monkeypatch, capsys):
+    """The SSH path runs `pkgops.py scan '{...}'`; it must match the agent's four args."""
+    seen = {}
+
+    def fake_scan(**kwargs):
+        seen.update(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(pkgops, "op_scan", fake_scan)
+    args = {"manage_snaps": True, "release_snaps": True, "adopt_legacy_hold": True,
+            "release_unowned_hold": True}
+    assert pkgops.main(["scan", json.dumps(args)]) == 0
+    assert seen == args
+    result = json.loads(capsys.readouterr().out.strip().removeprefix(pkgops.RESULT_PREFIX))
+    assert result["ok"] is True

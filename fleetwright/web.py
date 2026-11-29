@@ -231,7 +231,7 @@ async def _create_first_admin(name: str, email: str, password_hash: str) -> int 
         row = await (await conn.execute(
             """INSERT INTO users (email, name, role, password_hash, last_login)
                VALUES (lower(%s), %s, 'admin', %s, NOW()) RETURNING id""",
-            email, name, password_hash)).fetchone()
+            (email, name, password_hash))).fetchone()
         return row["id"]
 
 
