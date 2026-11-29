@@ -88,13 +88,16 @@ def test_initial_migration_covers_the_schema():
 
 def test_yoyo_loads_every_sql_migration():
     migrations = read_migrations(str(db.MIGRATIONS_DIR))
-    assert [m.id for m in migrations] == ["0001.initial-schema"]
+    assert [m.id for m in migrations] == ["0001.initial-schema", "0002.ubuntu-severity"]
     assert not list(db.MIGRATIONS_DIR.glob("*.rollback.sql"))  # forward-only by design
     for migration in migrations:
         migration.load()
         assert migration.steps
         assert migration.use_transactions
-        assert migration.depends == set()
+        if migration.id == "0001.initial-schema":
+            assert migration.depends == set()
+        else:
+            assert {m.id for m in migration.depends} == {"0001.initial-schema"}
 
 
 @pytest.mark.parametrize("url,expected", [

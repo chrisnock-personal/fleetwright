@@ -13,7 +13,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
-from . import db, notify
+from . import db, notify, ubuntu
 from .db import J
 from .schedule import next_run
 
@@ -316,14 +316,17 @@ async def schedule_tick() -> None:
 async def record_facts(host_id: int, facts: dict) -> None:
     booted = datetime.fromtimestamp(facts["booted_at"], timezone.utc) if facts.get("booted_at") else None
     await db.execute(
-        """UPDATE hosts SET os_id = %s, os_version = %s, os_pretty = %s, pkg_family = %s,
+        """UPDATE hosts SET os_id = %s, os_version = %s,
+                            os_codename = COALESCE(NULLIF(%s, ''), os_codename),
+                            os_pretty = %s, pkg_family = %s,
                             kernel = %s, boot_id = %s, booted_at = %s, last_seen = NOW(),
                             machine_id = COALESCE(%s, machine_id),
                             instance_id = COALESCE(%s, instance_id),
                             hostname = COALESCE(%s, hostname),
                             address = CASE WHEN mode = 'agent' AND %s <> '' THEN %s ELSE address END
             WHERE id = %s""",
-        facts.get("os_id"), facts.get("os_version"), facts.get("os_pretty"), facts.get("family"),
+        facts.get("os_id"), facts.get("os_version"), facts.get("os_codename") or "",
+        facts.get("os_pretty"), facts.get("family"),
         facts.get("kernel"), facts.get("boot_id"), booted, facts.get("machine_id") or None,
         facts.get("instance_id") or None,
         facts.get("hostname") or None, facts.get("address") or "", facts.get("address") or "", host_id)
@@ -343,11 +346,13 @@ async def record_scan(host_id: int, result: dict) -> None:
             async with conn.cursor() as cur:
                 await cur.executemany(
                     """INSERT INTO pending_updates (host_id, name, arch, current, available, source,
-                                                    is_security, is_kernel, kind, severity, advisory)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                                    source_pkg, is_security, is_kernel, kind, severity,
+                                                    advisory)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                     [(host_id, p["name"], p.get("arch") or "", p.get("current"), p["available"],
-                      p.get("source") or "", bool(p.get("is_security")), bool(p.get("is_kernel")),
-                      p.get("kind") or "bugfix", p.get("severity"), p.get("advisory")) for p in pending])
+                      p.get("source") or "", p.get("source_pkg") or "", bool(p.get("is_security")),
+                      bool(p.get("is_kernel")), p.get("kind") or "bugfix", p.get("severity"),
+                      p.get("advisory")) for p in pending])
         await conn.execute(
             """UPDATE hosts SET pending_count = %s, security_count = %s, reboot_required = %s,
                                 last_scan_at = NOW(), last_seen = NOW(), last_error = NULL
@@ -360,6 +365,10 @@ async def record_scan(host_id: int, result: dict) -> None:
         if "os_holds" in result:
             await conn.execute("UPDATE hosts SET os_holds = %s WHERE id = %s",
                                (list(result["os_holds"] or []), host_id))
+    # Ubuntu severities come from Canonical's feed. Do it after recording so a
+    # slow feed never holds up the scan, the agent's session or a run's window.
+    if any(p.get("is_security") and not p.get("severity") for p in pending):
+        ubuntu.schedule_fill(host_id)
     if new_critical:
         name = await db.fetchval("SELECT name FROM hosts WHERE id = %s", host_id)
         advisories = sorted({a or n for n, a in new_critical})
