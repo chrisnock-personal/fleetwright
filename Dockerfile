@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r requirements.lock
 
 COPY fleetwright/ fleetwright/
 COPY agent/ agent/
+COPY agentless/ agentless/
 
 RUN useradd --system --uid 10001 fleetwright \
  && install -d -m 700 -o fleetwright -g fleetwright /data/certs

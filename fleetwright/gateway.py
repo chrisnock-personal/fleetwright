@@ -38,10 +38,12 @@ log = logging.getLogger("fleetwright.gateway")
 router = APIRouter()
 
 AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
+AGENTLESS_DIR = AGENT_DIR.parent / "agentless"
 AGENT_FILES = {"fleetwright_agent.py": AGENT_DIR / "fleetwright_agent.py",
                "pkgops.py": Path(__file__).parent / "pkgops.py",
                "fleetwright-agent.service": AGENT_DIR / "fleetwright-agent.service"}
 NAME_OK = re.compile(r"[^A-Za-z0-9._-]+")
+SSH_USER_OK = re.compile(r"^[A-Za-z0-9_.-]+$")
 BUNDLE_FILES = ("fleetwright_agent.py", "pkgops.py")
 RESTARTING = "restarting agent"   # a running agent_update task waiting for the new agent to say hello
 
@@ -235,10 +237,43 @@ async def agent_file(name: str):
     return Response(path.read_bytes(), media_type="text/plain; charset=utf-8")
 
 
+def pkgops_sha256() -> str:
+    """The checksum the agentless installer verifies its download against."""
+    return hashlib.sha256(AGENT_FILES["pkgops.py"].read_bytes()).hexdigest()
+
+
+@router.get("/agentless/pkgops.py")
+async def agentless_pkgops_file():
+    """The same file the agent uses, served so a host can install its own root-owned copy."""
+    return Response(AGENT_FILES["pkgops.py"].read_bytes(), media_type="text/x-python")
+
+
+@router.get("/agentless/install.sh")
+async def agentless_install_script():
+    text = (AGENTLESS_DIR / "install.sh").read_text() \
+        .replace("@@SERVER@@", config.PUBLIC_URL) \
+        .replace("@@PIN@@", server_pin()) \
+        .replace("@@PKGOPS_SHA256@@", pkgops_sha256())
+    return PlainTextResponse(text, media_type="text/x-shellscript")
+
+
 def server_pin() -> str:
     """The certificate's public-key pin when FleetWright serves HTTPS itself, else ''."""
     info = tls.current() if config.TLS_ON else None
     return info.spki_pin if info else ""
+
+
+def agentless_install_command(username: str = "fleetwright") -> str:
+    """The one line an admin runs on an SSH host to install its root-owned pkgops copy."""
+    if not SSH_USER_OK.fullmatch(username):
+        username = "fleetwright"
+    url = f"{config.PUBLIC_URL}/agentless/install.sh"
+    if config.PUBLIC_URL.startswith("http://"):
+        return f"curl -fsSL {url} | sudo sh -s -- {username} --insecure"
+    pin = server_pin()
+    if pin:
+        return f"curl -fsSL -k --pinnedpubkey 'sha256//{pin}' {url} | sudo sh -s -- {username}"
+    return f"curl -fsSL {url} | sudo sh -s -- {username}"
 
 
 async def record_pin(host_id: int, pin: str) -> None:

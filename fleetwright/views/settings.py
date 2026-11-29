@@ -32,7 +32,8 @@ async def settings_home(request: Request):
 @router.get("/settings/keys", response_class=HTMLResponse)
 async def keys_page(request: Request):
     keys = (await admin.list_keys(who(request)))["keys"]
-    return render(request, "settings_keys.html", keys=keys, section="keys", error=None, form={})
+    return render(request, "settings_keys.html", keys=keys, section="keys", error=None, form={},
+                  agentless_command=gateway.agentless_install_command())
 
 
 @router.post("/settings/keys")
@@ -49,7 +50,7 @@ async def key_add(request: Request):
             return redirect("/settings/keys")
         keys = (await admin.list_keys(who(request)))["keys"]
         return render(request, "settings_keys.html", keys=keys, section="keys", error=e.message, form=form,
-                      http_status=400)
+                      agentless_command=gateway.agentless_install_command(), http_status=400)
     flash(request, "Saved. Put the public key below in ~/.ssh/authorized_keys for that user on each host."
           if r["generated"] else "Saved.")
     return redirect("/settings/keys")

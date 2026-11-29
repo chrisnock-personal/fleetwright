@@ -70,7 +70,7 @@ CERTS_VOLUME=fwci_certs
 FLEETWRIGHT_SCAN_INTERVAL_MIN=360
 EOF
 "${COMPOSE[@]}" up -d --build
-(cd tests/load && $E build -q -f sshfarm/Containerfile -t localhost/fwci-sshfarm . >/dev/null)
+$E build -q -f tests/load/sshfarm/Containerfile -t localhost/fwci-sshfarm . >/dev/null
 $E build -q -f tests/integration/hosts/ubuntu.Containerfile -t localhost/fwci-ubuntu tests/integration/hosts >/dev/null
 $E build -q -f tests/integration/hosts/fedora.Containerfile -t localhost/fwci-fedora tests/integration/hosts >/dev/null
 for _ in $(seq 1 60); do curl -skf https://127.0.0.1:18943/healthz >/dev/null && break; sleep 2; done
