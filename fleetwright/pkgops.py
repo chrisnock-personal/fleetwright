@@ -41,7 +41,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -1006,7 +1006,9 @@ def main(argv: list[str]) -> int:
             if not isinstance(arg, dict):
                 raise OpError("bad scan arguments")
             result = op_scan(manage_snaps=bool(arg.get("manage_snaps")),
-                             release_snaps=bool(arg.get("release_snaps")))
+                             release_snaps=bool(arg.get("release_snaps")),
+                             adopt_legacy_hold=bool(arg.get("adopt_legacy_hold")),
+                             release_unowned_hold=bool(arg.get("release_unowned_hold")))
         elif op == "apply":
             result = op_apply(json.loads(argv[1]) if len(argv) > 1 else {"mode": "all"})
         elif op == "reboot":
