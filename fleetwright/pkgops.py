@@ -41,7 +41,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.4"
+VERSION = "0.3.6"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -276,26 +276,39 @@ def _mark_hold() -> None:
         raise OpError(f"couldn't record the snap hold: {e}") from e
 
 
-def _release_held_snaps(log=None) -> bool:
-    """Release a hold FleetWright set, keeping an admin's own hold untouched."""
-    if not _hold_marked():
-        return False
+def _unhold_snaps(log=None) -> None:
+    """Unhold snap refreshes, whether or not FleetWright marked the hold."""
     snap_cli(["refresh", "--unhold"], log)
     try:
         os.remove(SNAP_HOLD_MARKER)
     except FileNotFoundError:
         pass
+
+
+def _release_held_snaps(log=None) -> bool:
+    """Release a hold FleetWright set, keeping an admin's own hold untouched."""
+    if not _hold_marked():
+        return False
+    _unhold_snaps(log)
     return True
 
 
-def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = False) -> dict:
+def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = False,
+              adopt_legacy_hold: bool = False, release_unowned_hold: bool = False) -> dict:
     """Installed snaps, the ones that can be refreshed, and snapd's refresh settings.
 
     With manage_snaps, snapd's auto-refreshes are held indefinitely so only
     FleetWright's explicit refreshes install snaps. release_snaps removes a hold
-    FleetWright set earlier (when management was turned off)."""
+    FleetWright set earlier (when management was turned off).
+
+    An indefinite hold with no marker is not automatically ours: an admin could
+    have set it before management was turned on. Report it as `unowned_hold`.
+    The server may send a one-time `adopt_legacy_hold` for hosts that already
+    managed snaps before markers existed; `release_unowned_hold` is an explicit
+    operator release from the host page (PR #73 review)."""
     out: dict = {"present": False, "pending": [], "held": [], "refresh": {},
-                 "release": {"requested": bool(release_snaps), "released": False},
+                 "unowned_hold": False,
+                 "release": {"requested": bool(release_snaps or release_unowned_hold), "released": False},
                  "managed": bool(manage_snaps)}
     if not snapd_available():
         return out
@@ -310,7 +323,22 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
     out["refresh"] = {k: refresh.get(k, "") for k in ("timer", "schedule", "hold", "last", "next")}
     out["refresh"]["version"] = info.get("version") or ""
 
-    if manage_snaps and not _hold_forever(refresh.get("hold")):
+    if release_unowned_hold:
+        # The operator saw the warning on the host page and explicitly asked
+        # to release a hold we never marked as ours.
+        try:
+            _unhold_snaps(log)
+            if log:
+                log("snap auto-refreshes released by the operator")
+            out["refresh"]["hold"] = ""
+            out["unowned_hold"] = False
+            out["unowned_hold_released"] = True
+            out["managed"] = False
+            out["managed_hold"] = False
+            out["release"]["released"] = True
+        except OpError as e:
+            out["error"] = f"couldn't release the snap refresh hold: {str(e).splitlines()[0]}"
+    elif manage_snaps and not _hold_forever(refresh.get("hold")):
         try:
             snap_cli(["refresh", "--hold"], log)
             if log:
@@ -322,15 +350,30 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
             out["error"] = f"couldn't hold snap refreshes: {str(e).splitlines()[0]}"
     elif manage_snaps:
         forever = _hold_forever(refresh.get("hold"))
-        if forever and not _hold_marked():
-            # A hold left by FleetWright before it wrote markers (or by an
-            # admin before management was enabled) would otherwise never be
-            # released when management is turned off. Take ownership now.
+        if _hold_marked():
+            out["managed_hold"] = True
+        elif forever and adopt_legacy_hold:
+            # Server evidence only: manage_snaps was already on before this
+            # pkgops started writing markers. Never guess from the hold itself.
+            out["legacy_hold_adoption_handled"] = True
             try:
                 _mark_hold()
+                out["managed_hold"] = True
+                out["legacy_hold_adopted"] = True
+                if log:
+                    log("took ownership of a pre-marker FleetWright snap hold")
             except OpError as e:
                 out["error"] = f"couldn't record the existing snap hold: {str(e).splitlines()[0]}"
-        out["managed_hold"] = _hold_marked() or forever
+        elif forever:
+            # An admin's hold set before management was enabled: turning
+            # management off must not release it (Stamp's #66 rule).
+            out["unowned_hold"] = True
+            out["managed_hold"] = False
+            if log:
+                log("snap auto-refreshes are held by someone other than FleetWright; "
+                    "left alone (release it explicitly on the host page)")
+        else:
+            out["managed_hold"] = False
     elif release_snaps:
         if not _hold_marked():
             # Nothing of ours to unhold. Clear the pending flag so scans stop
@@ -345,6 +388,7 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
                     if log:
                         log("snap auto-refreshes released (FleetWright no longer manages snaps)")
                     out["refresh"]["hold"] = ""
+                    out["unowned_hold"] = False
                     out["managed_hold"] = False
                     out["release"]["released"] = True
             except OpError as e:
@@ -865,7 +909,8 @@ def _summary(pending: list[dict]) -> dict:
 
 
 def op_scan(log=_print_log, refresh: bool = True, manage_snaps: bool = False,
-            release_snaps: bool = False) -> dict:
+            release_snaps: bool = False, adopt_legacy_hold: bool = False,
+            release_unowned_hold: bool = False) -> dict:
     fam = family()
     log(f"▸ scan ({fam})")
     if fam == "apt":
@@ -874,7 +919,8 @@ def op_scan(log=_print_log, refresh: bool = True, manage_snaps: bool = False,
         pending, phased = dnf_scan(log, refresh), []
     reboot = apt_reboot_required() if fam == "apt" else dnf_reboot_required()
     holds = apt_holds() if fam == "apt" else dnf_holds()
-    snap = snap_scan(log, manage_snaps=manage_snaps, release_snaps=release_snaps)
+    snap = snap_scan(log, manage_snaps=manage_snaps, release_snaps=release_snaps,
+                     adopt_legacy_hold=adopt_legacy_hold, release_unowned_hold=release_unowned_hold)
     pending += snap["pending"]
     s = _summary(pending)
     log(f"{s['pending_count']} updates pending, {s['security_count']} security"

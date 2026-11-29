@@ -39,7 +39,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pkgops  # noqa: E402
 
-AGENT_VERSION = "0.4.2"
+AGENT_VERSION = "0.4.3"
 AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 # The files a self-update may replace; the server can't name any other path.
 # The '.prev' copies and the wrapper are deliberately not in this set: they're
@@ -287,7 +287,9 @@ class Agent:
                             self.manage_snaps = bool(args["manage_snaps"])
                         return pkgops.op_scan(logger,
                                               manage_snaps=bool(args.get("manage_snaps")),
-                                              release_snaps=bool(args.get("release_snaps")))
+                                              release_snaps=bool(args.get("release_snaps")),
+                                              adopt_legacy_hold=bool(args.get("adopt_legacy_hold")),
+                                              release_unowned_hold=bool(args.get("release_unowned_hold")))
                     if op == "apply":
                         sel = args.get("selection") or {"mode": "all"}
                         if not isinstance(sel, dict):

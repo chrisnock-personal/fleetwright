@@ -142,6 +142,7 @@ def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch, tmp_path):
     snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
                                                                         hold="2316-01-01T00:00:00Z"))
     marker = tmp_path / "snap-hold"
+    marker.write_text("FleetWright hold\n")
     monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
     calls = []
     monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
@@ -150,8 +151,8 @@ def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch, tmp_path):
     assert result["managed"] and result["managed_hold"] and marker.exists()
 
 
-def test_an_existing_indefinite_hold_is_taken_over_and_can_be_released(snapd, monkeypatch, tmp_path):
-    """A hold left by the first snap release has no marker; don't strand it."""
+def test_an_unmarked_hold_is_reported_and_never_adopted_on_the_host(snapd, monkeypatch, tmp_path):
+    """An admin's hold from before management was enabled stays theirs (#73 review)."""
     snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
                                                                         hold="2316-01-01T00:00:00Z"))
     marker = tmp_path / "snap-hold"
@@ -159,11 +160,44 @@ def test_an_existing_indefinite_hold_is_taken_over_and_can_be_released(snapd, mo
     calls = []
     monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
     result = pkgops.snap_scan(_quiet, manage_snaps=True)
-    assert calls == [] and marker.exists() and result["managed_hold"]
+    assert calls == [] and not marker.exists()
+    assert result["unowned_hold"] and not result["managed_hold"]
+    assert not result.get("legacy_hold_adopted")
 
+
+def test_a_legacy_hold_is_adopted_once_when_the_server_says_so(snapd, monkeypatch, tmp_path):
+    """Only hosts managed before markers existed get the one-shot adopt flag."""
+    snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
+                                                                        hold="2316-01-01T00:00:00Z"))
+    marker = tmp_path / "snap-hold"
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
+    calls = []
+    monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
+    result = pkgops.snap_scan(_quiet, manage_snaps=True, adopt_legacy_hold=True)
+    assert calls == [] and marker.exists()
+    assert result["legacy_hold_adoption_handled"] and result["legacy_hold_adopted"]
+    assert result["managed_hold"] and not result["unowned_hold"]
+    # Once the server clears the flag, the marked hold stays ours without re-adopting.
+    again = pkgops.snap_scan(_quiet, manage_snaps=True)
+    assert again["managed_hold"] and not again["unowned_hold"]
+    assert not again.get("legacy_hold_adoption_handled")
     released = pkgops.snap_scan(_quiet, release_snaps=True)
     assert calls == [["refresh", "--unhold"]] and not marker.exists()
     assert released["release"] == {"requested": True, "released": True}
+
+
+def test_an_operator_can_explicitly_release_an_unowned_hold(snapd, monkeypatch, tmp_path):
+    snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
+                                                                        hold="2316-01-01T00:00:00Z"))
+    marker = tmp_path / "snap-hold"
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
+    calls = []
+    monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
+    result = pkgops.snap_scan(_quiet, manage_snaps=False, release_unowned_hold=True)
+    assert calls == [["refresh", "--unhold"]] and not marker.exists()
+    assert result["unowned_hold_released"] and not result["unowned_hold"]
+    assert result["refresh"]["hold"] == ""
+    assert result["release"] == {"requested": True, "released": True}
 
 
 def test_turning_management_off_releases_the_hold_once(snapd, monkeypatch, tmp_path):
@@ -209,7 +243,7 @@ def test_a_failed_release_keeps_the_marker_and_reports_failure(snapd, monkeypatc
 def test_hosts_without_snapd_are_quiet(tmp_path, monkeypatch):
     monkeypatch.setattr(pkgops, "SNAPD_SOCKET", str(tmp_path / "missing.socket"))
     result = pkgops.snap_scan(_quiet, manage_snaps=True)
-    assert result == {"present": False, "pending": [], "held": [], "refresh": {},
+    assert result == {"present": False, "pending": [], "held": [], "refresh": {}, "unowned_hold": False,
                       "release": {"requested": False, "released": False}, "managed": True}
 
 
@@ -284,9 +318,9 @@ def _fake_apply(monkeypatch, snap):
     monkeypatch.setattr(pkgops, "snap_revisions", revisions)
     monkeypatch.setattr(pkgops, "snap_install", lambda chosen, log: installs.append(chosen))
     monkeypatch.setattr(pkgops, "snap_scan",
-                        lambda log, manage_snaps=False, release_snaps=False: scans.append(manage_snaps) or
+                        lambda log, **kw: scans.append(kw.get("manage_snaps")) or
                         {"present": True, "pending": [snap], "held": [], "refresh": {},
-                         "managed": manage_snaps})
+                         "managed": kw.get("manage_snaps", False)})
     return installs, scans
 
 
@@ -339,6 +373,9 @@ class FakeDB:
     async def executemany(self, sql, rows):
         self.inserts.append((sql, rows))
 
+    async def notify(self, *_args):
+        pass
+
 
 def test_record_scan_stores_the_snap_source_channel_and_services(monkeypatch):
     fake = FakeDB()
@@ -371,6 +408,57 @@ def test_a_no_op_snap_release_clears_the_pending_flag(monkeypatch):
                                                 "release": {"requested": True, "released": True}}}))
     snapd_updates = [(sql, args) for sql, args in fake.statements if "snapd =" in sql]
     assert len(snapd_updates) == 1 and "snap_release_pending" in snapd_updates[0][0]
+
+
+def test_scan_tasks_carry_both_one_shot_hold_flags(monkeypatch):
+    fake = FakeDB()
+    monkeypatch.setattr(fleet, "db", fake)
+    assert asyncio.run(fleet.queue_scan([7])) == 1
+    sql = fake.statements[0][0]
+    for flag in ("adopt_legacy_hold", "release_unowned_hold", "snap_legacy_adopt_pending",
+                 "snap_unowned_release_pending"):
+        assert flag in sql, f"{flag} missing from the scan task args"
+
+
+def test_an_unowned_hold_is_reported_once_and_legacy_adoption_is_cleared(monkeypatch):
+    fake = FakeDB()
+    monkeypatch.setattr(fleet, "db", fake)
+    events = []
+    notified = False
+
+    async def fetch(sql, *args):
+        nonlocal notified
+        if "unowned_hold_notified = TRUE" in sql and not notified:
+            notified = True
+            return [{"name": "web1"}]
+        return []
+
+    async def emit(*args, **kwargs):
+        events.append(args)
+
+    fake.fetch = fetch
+    monkeypatch.setattr(fleet.notify, "emit", emit)
+    snapd = {"present": True, "unowned_hold": True, "legacy_hold_adoption_handled": True}
+    result = {"snapd": snapd}
+    asyncio.run(fleet.record_scan(7, result))
+    assert len(events) == 1 and events[0][0] == "snapd.unowned_hold"
+    assert "web1" in events[0][1] and "/hosts/7" in events[0][3]
+    flagged = [(s, a) for s, a in fake.statements if "snap_legacy_adopt_pending" in s]
+    assert len(flagged) == 1 and flagged[0][1] == ((7,),)
+
+    # Later periodic scans must not repeat the same warning.
+    asyncio.run(fleet.record_scan(7, result))
+    assert len(events) == 1
+
+
+def test_an_explicit_release_clears_its_pending_flag(monkeypatch):
+    fake = FakeDB()
+    monkeypatch.setattr(fleet, "db", fake)
+    asyncio.run(fleet.record_scan(7, {"snapd": {"present": True, "unowned_hold_released": True,
+                                                "release": {"requested": True, "released": True}}}))
+    cleared = [(s, a) for s, a in fake.statements if "snap_unowned_release_pending" in s]
+    assert len(cleared) == 1 and cleared[0][1] == ((7,),)
+    assert "unowned_hold_notified = FALSE" in cleared[0][0]
 
 
 def test_record_changes_keeps_the_source_of_a_snap_refresh(monkeypatch):
@@ -421,6 +509,28 @@ def test_switching_snap_management_on_and_off_queues_a_scan(monkeypatch):
     asyncio.run(actions.hosts.edit(who, 1, manage_snaps=False))
     assert db.host["manage_snaps"] is False and db.host["snap_release_pending"] is True
     assert queued == [[1], [1]]
+
+
+def test_an_operator_release_queues_a_scan_only_for_a_reported_hold(monkeypatch):
+    db = EditDB()
+    db.host["snapd"] = {"present": True, "unowned_hold": True}
+    queued = []
+
+    async def queue_scan(ids):
+        queued.append(list(ids))
+
+    monkeypatch.setattr(actions.hosts.db, "fetchone", db.fetchone)
+    monkeypatch.setattr(actions.hosts.db, "execute", db.execute)
+    monkeypatch.setattr(actions.hosts.db, "audit", db.audit)
+    monkeypatch.setattr(fleet, "queue_scan", queue_scan)
+    who = Principal(1, "Vic", "operator")
+    asyncio.run(actions.hosts.edit(who, 1, release_unowned_hold=True))
+    assert queued == [[1]]
+    assert any("snap_unowned_release_pending = TRUE" in sql for sql, _ in db.executed)
+
+    db.host["snapd"] = {"present": True, "managed": True}   # a stale page click
+    asyncio.run(actions.hosts.edit(who, 1, release_unowned_hold=True))
+    assert queued == [[1]]
 
 
 def test_install_everything_preview_ignores_snaps_on_unmanaged_hosts():
@@ -474,6 +584,17 @@ def test_host_page_without_snapd_says_so():
     assert "not installed" in html
 
 
+def test_host_page_shows_an_unowned_hold_with_an_explicit_release():
+    snapd = {"present": True, "managed": True, "unowned_hold": True,
+             "refresh": {"timer": "daily"}}
+    html = _host_page([], {"snapd": snapd}, role="operator")
+    assert "held by someone else" in html
+    assert "release_unowned_hold" in html and "Release hold" in html
+    assert 'name="manage_snaps" value="1"' in html     # releasing doesn't toggle management
+    viewer = _host_page([], {"snapd": snapd}, role="viewer")
+    assert "held by someone else" in viewer and "Release hold" not in viewer
+
+
 def test_agent_learns_the_servers_snap_setting_from_a_scan_task(monkeypatch):
     sys.modules.setdefault("pkgops", pkgops)
     spec = importlib.util.spec_from_file_location("fleetwright_agent", gateway.AGENT_FILES["fleetwright_agent.py"])
@@ -492,5 +613,9 @@ def test_agent_learns_the_servers_snap_setting_from_a_scan_task(monkeypatch):
 
     conn.send = send
     asyncio.run(conn.run_op(1, "scan", {"manage_snaps": False, "release_snaps": True}))
-    assert calls == [{"manage_snaps": False, "release_snaps": True}]
+    assert calls == [{"manage_snaps": False, "release_snaps": True,
+                      "adopt_legacy_hold": False, "release_unowned_hold": False}]
     assert conn.manage_snaps is False     # its own later scans must not re-hold
+    asyncio.run(conn.run_op(2, "scan", {"manage_snaps": True, "adopt_legacy_hold": True,
+                                        "release_unowned_hold": True}))
+    assert calls[-1]["adopt_legacy_hold"] and calls[-1]["release_unowned_hold"]
