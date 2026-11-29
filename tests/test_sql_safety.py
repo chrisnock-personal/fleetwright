@@ -22,8 +22,9 @@ ALLOWED = {
     "actions/hosts.py": {"base", "STATUS_FILTERS[status][1]", "sql", "k"},
     # order: one of two literal ORDER BY clauses
     "actions/runs.py": {"order"},
-    # GLOB_RE: a fixed expression; where/param: from selection_sql, fixed conditions with %s placeholders
-    "actions/schedules.py": {"GLOB_RE.format('g')", "where", "param"},
+    # cte: one of two fixed WITH clauses; GLOB_RE: a fixed expression; where/param: from
+    # selection_sql, fixed conditions with %s placeholders
+    "actions/schedules.py": {"cte", "GLOB_RE.format('g')", "where", "param"},
     # which: one of two literal conditions; outdated_sql(): a hex bundle id checked before it's inlined
     "gateway.py": {"which", "outdated_sql()", "bundle"},
     "notify.py": {"UNREACHABLE_SQL"},

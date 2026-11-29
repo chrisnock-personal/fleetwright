@@ -20,15 +20,20 @@ GLOB_RE = (r"""'^' || replace(replace(replace(regexp_replace({0}, '([.+^$(){{}}|
                '*', '.*'), '?', '.'), '[!', '[^') || '$'""")
 
 
-def selection_sql(selection: dict) -> tuple[str, list]:
+def selection_sql(selection: dict, with_held: bool) -> tuple[str, list]:
     """The WHERE clause that picks, from pending_updates p joined to h (with h.held_re,
     the host's held globs as regexes), what pkgops.select would pick for an "all" or
-    "kinds" selection. Used to count; installs still go through pkgops.select."""
+    "kinds" selection. Used to count; installs still go through pkgops.select.
+
+    with_held says whether h contains hosts with a never-install list: only those hosts
+    need a glob test per pending update (#39)."""
     def any_of(param: str) -> str:
         # Converted once per query (an uncorrelated subquery), not once per row.
         return f"p.name ~ ANY(ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest({param}) g))"
 
-    where = ["p.current IS NOT NULL", "(cardinality(h.held_re) = 0 OR NOT p.name ~ ANY(h.held_re))"]
+    where = ["p.current IS NOT NULL"]
+    if with_held:
+        where.append("NOT p.name ~ ANY(h.held_re)")
     args: list = []
     if selection.get("exclude"):
         where.append("NOT " + any_of("%s::text[]"))
@@ -69,6 +74,23 @@ async def _preview_python(host_ids: list[int], selection: dict) -> tuple[int, in
     return updates, affected, kernel_hosts
 
 
+async def _count_selection(host_ids: list[int], selection: dict, with_held: bool) -> tuple[int, int, int]:
+    """Count one partition of the target: hosts with a never-install list, or without one."""
+    where, args = selection_sql(selection, with_held)
+    if with_held:
+        cte = f"""WITH h AS (SELECT id, ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest(held) g) AS held_re
+                             FROM hosts WHERE id = ANY(%s) AND cardinality(held) > 0)"""
+    else:
+        cte = """WITH h AS (SELECT id FROM hosts WHERE id = ANY(%s) AND cardinality(held) = 0)"""
+    row = await db.fetchone(
+        f"""{cte}
+                SELECT COUNT(*) AS updates, COUNT(DISTINCT p.host_id) AS affected,
+                       COUNT(DISTINCT p.host_id) FILTER (WHERE p.is_kernel) AS kernel_hosts
+                  FROM pending_updates p JOIN h ON h.id = p.host_id
+                 WHERE {where}""", host_ids, *args)
+    return row["updates"], row["affected"], row["kernel_hosts"]
+
+
 async def compute_preview(target: dict, selection: dict) -> dict:
     """How many updates a target and selection would install right now, from the last scans."""
     host_ids = await fleet.resolve_target(target)
@@ -77,15 +99,12 @@ async def compute_preview(target: dict, selection: dict) -> dict:
     if selection.get("mode") == "packages":
         updates, affected, kernel_hosts = await _preview_python(host_ids, selection)
     else:
-        where, args = selection_sql(selection)
-        row = await db.fetchone(
-            f"""WITH h AS (SELECT id, ARRAY(SELECT {GLOB_RE.format('g')} FROM unnest(held) g) AS held_re
-                           FROM hosts WHERE id = ANY(%s))
-                SELECT COUNT(*) AS updates, COUNT(DISTINCT p.host_id) AS affected,
-                       COUNT(DISTINCT p.host_id) FILTER (WHERE p.is_kernel) AS kernel_hosts
-                  FROM pending_updates p JOIN h ON h.id = p.host_id
-                 WHERE {where}""", host_ids, *args)
-        updates, affected, kernel_hosts = row["updates"], row["affected"], row["kernel_hosts"]
+        # Hosts without held globs (the overwhelming majority) need no per-update regex test.
+        plain = await _count_selection(host_ids, selection, False)
+        held = await _count_selection(host_ids, selection, True)
+        updates = plain[0] + held[0]
+        affected = plain[1] + held[1]
+        kernel_hosts = plain[2] + held[2]
     already = await db.fetchval("SELECT COUNT(*) FROM hosts WHERE id = ANY(%s) AND reboot_required", host_ids)
     return {"hosts": len(host_ids), "updates": updates, "affected": affected, "reboot_hosts": kernel_hosts + already}
 
