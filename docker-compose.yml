@@ -10,7 +10,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fleetwright}
       POSTGRES_DB: ${POSTGRES_DB:-fleetwright}
     volumes:
-      - pgdata:/var/lib/postgresql/data:Z
+      # Named volume "pgdata" by default. Set PGDATA_DIR to an absolute path on an
+      # encrypted disk to bind-mount that directory instead (README, "Encrypted volumes").
+      - ${PGDATA_DIR:-pgdata}:/var/lib/postgresql/data:Z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fleetwright}"]
       interval: 5s
@@ -30,9 +32,10 @@ services:
     environment:
       POSTGRES_HOST: db
     volumes:
-      # The HTTPS certificate and key, kept apart from the database.
+      # The HTTPS certificate and key, kept apart from the database. Named volume
+      # "certs" unless CERTS_DIR is an absolute path (bind mount).
       # :z, shared: the backup service reads it too
-      - certs:/data/certs:z
+      - ${CERTS_DIR:-certs}:/data/certs:z
     ports:
       - "${HTTPS_EXPOSE:-127.0.0.1:8443}:8443"
       - "${HTTP_EXPOSE:-127.0.0.1:8080}:8080"
@@ -65,7 +68,7 @@ services:
       POSTGRES_HOST: db
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups:z
-      - certs:/certs:ro,z
+      - ${CERTS_DIR:-certs}:/certs:ro,z
 
 volumes:
   pgdata:
