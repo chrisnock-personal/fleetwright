@@ -85,4 +85,6 @@ package search took 104 ms with it and 8 ms without, so FleetWright's
 connections now turn it off.
 
 The policy preview over broad selections (everything, or all bug fixes)
-across 5,800 hosts still takes 0.3-0.6 s; security-only ones take under 120 ms.
+across 5,800 hosts took 0.3-0.6 s; security-only ones took under 120 ms. Hosts with
+an empty never-install list are now counted separately, without a per-update glob
+test (#39); re-measure here before recording a new number.
