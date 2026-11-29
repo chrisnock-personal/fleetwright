@@ -267,9 +267,11 @@ copy of `pkgops.py` and uses no sudo.
   be revoked, and are rate-limited. The API accepts only tokens, never the
   session cookie, so other sites can't use a signed-in browser.
 - Not yet: the Postgres connection inside the compose network is
-  unencrypted, and the database volume isn't encrypted at rest (backups are,
-  with age). A database on another host can use verified TLS through
-  `FLEETWRIGHT_DB_SSLMODE` and `FLEETWRIGHT_DB_SSLROOTCERT` (below).
+  unencrypted. The database and certificate volumes are not encrypted by
+  FleetWright; put them on an encrypted disk (see *Encrypted volumes*), and
+  the backups are encrypted with age. A database on another host can use
+  verified TLS through `FLEETWRIGHT_DB_SSLMODE` and `FLEETWRIGHT_DB_SSLROOTCERT`
+  (below).
 
 ## Configuration
 
@@ -319,6 +321,53 @@ services:
 unused and can be left running. The optional `backup` service uses `pg_dump`
 with its own `PG*` variables, so a remote database needs separate backup
 configuration.
+
+### Encrypted volumes
+
+FleetWright doesn't encrypt its own files. The database (Postgres data) and the
+certificate volume (the HTTPS key, which is also encrypted with
+`FLEETWRIGHT_SECRET_KEY`) are plain files on the host unless the disk under them
+is encrypted. To keep them on an encrypted disk, such as a LUKS volume or an
+encrypted cloud disk:
+
+1. Create the directories on the encrypted mount, with the owners the containers
+   run as. Bind mounts don't take ownership from the image, so set it yourself:
+
+   ```bash
+   sudo mkdir -p /srv/fleetwright/pgdata /srv/fleetwright/certs
+   sudo chown 70:70 /srv/fleetwright/pgdata      # postgres:16-alpine runs as uid 70
+   sudo chmod 700 /srv/fleetwright/pgdata
+   sudo chown 10001:10001 /srv/fleetwright/certs # FleetWright runs as uid 10001
+   sudo chmod 700 /srv/fleetwright/certs
+   ```
+
+2. Set the absolute paths in `.env`:
+
+   ```ini
+   PGDATA_DIR=/srv/fleetwright/pgdata
+   CERTS_DIR=/srv/fleetwright/certs
+   ```
+
+   Unset, both use named volumes (`fleetwright_pgdata`, `fleetwright_certs`), as
+   before. Use an absolute path: a relative one such as `pgdata` would name a
+   new volume instead. Move an existing database with a backup and restore (or
+   copy the volume's contents) before you change the setting, since an empty
+   directory starts a new database.
+
+3. Check the disk:
+
+   ```bash
+   scripts/check-encrypted-storage.sh /srv/fleetwright/pgdata /srv/fleetwright/certs
+   ```
+
+   It exits 0 only when each directory is on a `dm-crypt` (LUKS) device. For a
+   named volume, pass its mountpoint from `docker volume inspect -f
+   '{{.Mountpoint}}' fleetwright_pgdata` (or `podman volume inspect`).
+
+The check looks at the device under each directory. It can't see encryption that
+a cloud provider applies to its disks; it will report those as not on dm-crypt.
+Confirm that in the provider's settings. The check is not run at start-up, so a
+plain disk still starts; it's a check you run, not a gate.
 
 ## Development
 

@@ -24,7 +24,8 @@ fi
 set -a; . ./.env; set +a
 PROJECT=${COMPOSE_PROJECT_NAME:-fleetwright}
 NET=${PROJECT}_default
-CERTS=${CERTS_VOLUME:-fleetwright_certs}
+# CERTS_DIR (absolute path) when the certificates are on a bind mount, else the named volume.
+CERTS=${CERTS_DIR:-${CERTS_VOLUME:-fleetwright_certs}}
 IMAGE=localhost/fleetwright-backup:latest
 WORK=$(mktemp -d)
 cleanup() {
