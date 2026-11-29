@@ -21,7 +21,7 @@ can't touch a real install):
 
 ```bash
 podman-compose -p fwload up -d --build
-(cd tests/load && podman build -f sshfarm/Containerfile -t localhost/fw-sshfarm .)
+podman build -f tests/load/sshfarm/Containerfile -t localhost/fw-sshfarm .
 
 # a helper: run a script from tests/load in the FleetWright image, on the stack's network
 tool() { podman run --rm -i --network fwload_default --env-file .env -e POSTGRES_HOST=db \

@@ -51,12 +51,13 @@ otherwise.
                    Postgres  ◀── worker(s): SSH tasks, schedules, batches, scans
                       (hosts, pending updates,        │
                        runs, tasks, history,          └─ssh──▶ agentless hosts
-                       policies, bookings)                     sudo python3 - <op>
+                       policies, bookings)                     sudo <installed pkgops> <op>
 ```
 
 - **`pkgops.py`** is all the apt/dnf work in one standard-library-only file:
   scan, choose, install, check for a reboot, reboot. The agent imports it;
-  for SSH hosts the worker pipes the same file to `sudo -n python3 -`. Ubuntu:
+  for SSH hosts the worker runs a root-owned copy installed on the host, with
+  sudo limited to that one file. Ubuntu:
   `apt-get -s upgrade --with-new-pkgs`, security from the `-security` pocket.
   Fedora: `dnf check-upgrade` plus `dnf advisory list --json` for type and
   severity, `dnf needs-restarting -r`.
@@ -184,19 +185,40 @@ run can start. See [cli/README.md](cli/README.md).
 
 ## Agentless hosts
 
-FleetWright connects as the key's user and runs `sudo -n python3 -`, sending
-the update script on standard input:
+FleetWright connects as the key's user and runs a root-owned copy of
+`pkgops.py` installed on the host through sudo. The key can't run arbitrary
+Python: sudo is limited to that one file, and no script is sent over SSH.
+
+Put the public key from **Settings → SSH keys** in the user's
+`~/.ssh/authorized_keys`, then copy the install command shown there and run it
+on the host as root:
 
 ```bash
 useradd -m -s /bin/bash fleetwright
 install -d -m 700 -o fleetwright -g fleetwright ~fleetwright/.ssh
 echo 'ssh-ed25519 AAAA… fleetwright-prod' >> ~fleetwright/.ssh/authorized_keys
 chown fleetwright: ~fleetwright/.ssh/authorized_keys
-echo 'fleetwright ALL=(root) NOPASSWD: /usr/bin/python3' > /etc/sudoers.d/fleetwright
-chmod 440 /etc/sudoers.d/fleetwright
+curl -fsSL -k --pinnedpubkey 'sha256//…' https://fleetwright:8443/agentless/install.sh \
+  | sudo sh -s -- fleetwright
 ```
 
-Running Python as root is as good as root, so treat that key like a root key.
+The installer verifies the download's SHA-256, puts the copy at
+`/opt/fleetwright-agentless/pkgops.py` (root-owned), writes a sudoers rule for
+that path only, and removes the old rule for `python3`. The checksum comes from
+the same server, so it catches a broken download, not a compromised server; the
+pinned TLS key is what ties both to your FleetWright. It's safe to re-run:
+after upgrading FleetWright, run it again on each host to refresh the copy.
+
+**Upgrading from an earlier release breaks existing agentless hosts until the
+installer is re-run on each one**: the server no longer sends pkgops over SSH,
+and hosts with only the old `python3` rule fail. Upgrade the server, then
+re-run the installer on every agentless host.
+Paths, the exact sudoers rules and upgrade order are in
+[docs/agentless.md](docs/agentless.md).
+
+The key can still install packages and reboot through pkgops, so treat it as a
+powerful key. Agent-based hosts are unaffected: their agent imports its own
+copy of `pkgops.py` and uses no sudo.
 
 ## Security
 

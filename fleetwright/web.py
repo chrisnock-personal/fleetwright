@@ -38,7 +38,8 @@ from .webcommon import flash, form_data, redirect, render, who
 log = logging.getLogger("fleetwright.web")
 
 # /api/v1 authenticates each request with an API token itself (api.py), never with the session.
-OPEN_PATHS = ("/login", "/setup", "/welcome/", "/static/", "/agent/", "/api/agent/", "/api/v1/", "/healthz")
+OPEN_PATHS = ("/login", "/setup", "/welcome/", "/static/", "/agent/", "/agentless/", "/api/agent/",
+              "/api/v1/", "/healthz")
 _setup_code: list[str] = []
 _failures: dict[str, deque] = defaultdict(deque)
 FAILURE_LIMIT, FAILURE_WINDOW = 5, 15 * 60
@@ -100,7 +101,7 @@ app.add_middleware(SessionMiddleware, secret_key=security.session_secret() if co
 
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, exc: HTTPException):
-    if request.url.path.startswith(("/api/", "/agent/")):
+    if request.url.path.startswith(("/api/", "/agent/", "/agentless/")):
         return PlainTextResponse(str(exc.detail), status_code=exc.status_code)
     return render(request, "error.html", http_status=exc.status_code, code=exc.status_code, message=exc.detail)
 
@@ -114,7 +115,7 @@ async def action_refused(request: Request, exc: ActionError):
 @app.exception_handler(RequestValidationError)
 async def bad_request(request: Request, exc: RequestValidationError):
     """A malformed query string or path gets the normal error page, not FastAPI's JSON."""
-    if request.url.path.startswith(("/api/", "/agent/")):
+    if request.url.path.startswith(("/api/", "/agent/", "/agentless/")):
         return PlainTextResponse("Bad request", status_code=400)
     return render(request, "error.html", http_status=400, code=400,
                   message="Part of that address isn't valid. Go back and try the link again.")

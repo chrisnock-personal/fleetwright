@@ -33,13 +33,14 @@
 </form>
 <section class="card pad">
   <h2>Setting up a host for agentless updates</h2>
-  <p class="hint">As root on the host, with the public key from above:</p>
-  <pre class="log" style="border-radius:10px">useradd -m -s /bin/bash fleetwright
-install -d -m 700 -o fleetwright -g fleetwright ~fleetwright/.ssh
-echo 'ssh-ed25519 AAAA… fleetwright-prod' >> ~fleetwright/.ssh/authorized_keys
-chown fleetwright: ~fleetwright/.ssh/authorized_keys
-echo 'fleetwright ALL=(root) NOPASSWD: /usr/bin/python3' > /etc/sudoers.d/fleetwright
-chmod 440 /etc/sudoers.d/fleetwright</pre>
-  <p class="hint">FleetWright runs <code class="mono">sudo -n python3 -</code> and sends its update script on standard input. Running Python as root is as good as root, so treat this key like a root key.</p>
+  <p class="hint">As root on the host, put the public key from above in that user's
+  <code class="mono">~/.ssh/authorized_keys</code>, then run the command below. Change
+  <code class="mono">fleetwright</code> at the end if the key connects as another user.</p>
+  <pre class="log" style="border-radius:10px">{{ agentless_command }}</pre>
+  <p class="hint">It installs a root-owned copy of FleetWright's update code at
+  <code class="mono">/opt/fleetwright-agentless/pkgops.py</code> and limits sudo to that one file;
+  the old rule for <code class="mono">python3</code> is removed. FleetWright no longer sends a script
+  over SSH. The key can still install packages and reboot through pkgops, so treat it as a powerful key.</p>
+  <p class="hint">Re-run the command after upgrading FleetWright to put the current copy on each host.</p>
 </section>
 {% endblock %}
