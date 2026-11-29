@@ -1,4 +1,8 @@
--- FleetWright schema. Applied at every start; every statement is idempotent.
+-- FleetWright's initial schema, managed by yoyo-migrations.
+--
+-- This baseline is replayed once on databases created by the old idempotent
+-- schema.sql; every statement below is safe to run again on such a database.
+-- Don't edit an applied migration: add a new numbered .sql file for changes.
 
 CREATE TABLE IF NOT EXISTS users (
     id              SERIAL PRIMARY KEY,

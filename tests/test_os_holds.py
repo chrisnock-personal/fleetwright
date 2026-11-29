@@ -43,8 +43,8 @@ def _holds_written(conn: RecordingConn) -> list:
     return [arg for sql, params in conn.statements if "os_holds" in sql for arg in params]
 
 
-def test_os_holds_column_is_in_the_schema():
-    schema = (ROOT / "fleetwright" / "schema.sql").read_text()
+def test_os_holds_column_is_in_the_initial_migration():
+    schema = (ROOT / "fleetwright" / "migrations" / "0001.initial-schema.sql").read_text()
     assert "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS os_holds TEXT[]" in schema
 
 

@@ -7,3 +7,4 @@ psycopg[binary,pool]>=3.2
 asyncssh>=2.24
 cryptography>=49
 argon2-cffi>=23.1
+yoyo-migrations>=9,<10
