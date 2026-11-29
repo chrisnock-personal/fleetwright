@@ -202,8 +202,15 @@ curl -fsSL -k --pinnedpubkey 'sha256//…' https://fleetwright:8443/agentless/in
 
 The installer verifies the download's SHA-256, puts the copy at
 `/opt/fleetwright-agentless/pkgops.py` (root-owned), writes a sudoers rule for
-that path only, and removes the old rule for `python3`. It's safe to re-run:
+that path only, and removes the old rule for `python3`. The checksum comes from
+the same server, so it catches a broken download, not a compromised server; the
+pinned TLS key is what ties both to your FleetWright. It's safe to re-run:
 after upgrading FleetWright, run it again on each host to refresh the copy.
+
+**Upgrading from an earlier release breaks existing agentless hosts until the
+installer is re-run on each one**: the server no longer sends pkgops over SSH,
+and hosts with only the old `python3` rule fail. Upgrade the server, then
+re-run the installer on every agentless host.
 Paths, the exact sudoers rules and upgrade order are in
 [docs/agentless.md](docs/agentless.md).
 
