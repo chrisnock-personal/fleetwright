@@ -45,6 +45,10 @@
     If it runs during a FleetWright install, its changes are recorded as FleetWright's.
     {% if may('runs.start') %}<form method="post" action="/hosts/{{ h.id }}/action" class="inline-form" data-confirm="Stop {{ autos|map(attribute='tool')|join(' and ') }} installing updates on {{ h.name }}? FleetWright's own policies and installs are then the only way updates arrive.">{{ csrf_field() }}<button class="btn small" type="submit" name="action" value="auto_off">Turn off</button></form>{% endif %}
   </div></div>{% endif %}
+  {% if (h.get('snapd') or {}).get('unowned_hold') %}<div class="flash warn" role="status"><div><strong>Snap refreshes are held by someone else.</strong>
+    This indefinite hold has no FleetWright marker, so turning snap management off will not release it.
+    {% if may('hosts.edit') %}<form method="post" action="/hosts/{{ h.id }}/edit" class="inline-form" data-confirm="Release the snap refresh hold on {{ h.name }}?">{{ csrf_field() }}<input type="hidden" name="manage_snaps" value="{{ '1' if h.get('manage_snaps') else '0' }}"><input type="hidden" name="release_unowned_hold" value="1"><button class="btn small" type="submit">Release hold</button></form>{% endif %}
+  </div></div>{% endif %}
   {% if active_task %}<div class="flash info"><div><strong>{{ "Running" if active_task.status == "running" else "Queued" }}:</strong> {{ active_task.op }}{% if active_task.title %} for <a href="/runs/{{ active_task.run_id }}?task={{ active_task.id }}">{{ active_task.title }}</a>{% endif %}{% if active_task.detail %} · {{ active_task.detail }}{% endif %}</div></div>{% endif %}
 
   <div class="kpis small">
@@ -136,7 +140,7 @@
           <div>Automatic updates<b>{% if h.auto_updates is none %}{{ 'not reported (agent older than 0.2.0)' if h.mode == 'agent' and h.last_scan_at else '—' }}{% else %}{% for a in h.auto_updates %}{{ a.tool }}: {{ a.detail }}{{ '; ' if not loop.last }}{% else %}none{% endfor %}{% endif %}</b></div>
           <div>Held (never installed)<b class="mono">{{ h.held|join(', ') or '—' }}</b></div>
           {% set snapinfo = h.get('snapd') or {} %}
-          <div>Snap refreshes<b class="mono">{% if snapinfo.get('present') %}{{ 'held by FleetWright' if snapinfo.get('managed') else (snapinfo.get('refresh', {}).get('timer') or 'snapd default') }}{% else %}{{ 'not installed' if h.last_scan_at else '—' }}{% endif %}</b></div>
+          <div>Snap refreshes<b class="mono">{% if snapinfo.get('present') %}{{ 'held by someone else' if snapinfo.get('unowned_hold') else ('held by FleetWright' if snapinfo.get('managed') else (snapinfo.get('refresh', {}).get('timer') or 'snapd default')) }}{% else %}{{ 'not installed' if h.last_scan_at else '—' }}{% endif %}</b></div>
           {% if snapinfo.get('held') %}<div>Snaps held by snapd<b class="mono">{{ snapinfo.held|join(', ') }}</b></div>{% endif %}
           {% if snapinfo.get('error') %}<div>Snapd note<b class="mono">{{ snapinfo.error }}</b></div>{% endif %}
           <div>Auto-install policies<b>{% for p in policies %}<a href="/schedules/policies/{{ p.id }}">{{ p.name }}</a>{{ '' if p.enabled else ' (off)' }}{{ ', ' if not loop.last }}{% else %}none{% endfor %}</b></div>

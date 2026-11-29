@@ -161,7 +161,9 @@ async def queue_scan(host_ids: Iterable[int]) -> int:
         """INSERT INTO tasks (host_id, op, args, status)
            SELECT h.id, 'scan',
                   jsonb_build_object('manage_snaps', h.manage_snaps,
-                                     'release_snaps', h.snap_release_pending), 'queued'
+                                     'release_snaps', h.snap_release_pending,
+                                     'adopt_legacy_hold', h.snap_legacy_adopt_pending,
+                                     'release_unowned_hold', h.snap_unowned_release_pending), 'queued'
              FROM hosts h
             WHERE h.id = ANY(%s)
               AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.host_id = h.id AND t.op = 'scan'
@@ -397,6 +399,7 @@ async def record_scan(host_id: int, result: dict) -> None:
         "SELECT name, advisory FROM pending_updates WHERE host_id = %s AND severity = 'critical'", host_id)}
     new_critical = sorted({(p["name"], p.get("advisory")) for p in pending
                            if p.get("severity") == "critical" and p.get("current") is not None} - known)
+    unowned_report = None
     rows = []
     for p in pending:
         arch = p.get("arch") or ""
@@ -440,9 +443,34 @@ async def record_scan(host_id: int, result: dict) -> None:
             else:
                 await conn.execute("UPDATE hosts SET snapd = %s WHERE id = %s",
                                    (J(result["snapd"]), host_id))
+            if isinstance(snapd, dict):
+                # Both one-shot flags come from the server's scan task args and are
+                # cleared only when the agent says it handled them.
+                if snapd.get("legacy_hold_adoption_handled"):
+                    await conn.execute("UPDATE hosts SET snap_legacy_adopt_pending = FALSE WHERE id = %s",
+                                       (host_id,))
+                if snapd.get("unowned_hold_released"):
+                    await conn.execute(
+                        "UPDATE hosts SET snap_unowned_release_pending = FALSE, "
+                        "unowned_hold_notified = FALSE WHERE id = %s", (host_id,))
+                elif snapd.get("unowned_hold"):
+                    # Report once per occurrence, not on every periodic scan.
+                    names = await conn.fetch(
+                        """UPDATE hosts SET unowned_hold_notified = TRUE
+                           WHERE id = %s AND NOT unowned_hold_notified RETURNING name""", host_id)
+                    if names:
+                        unowned_report = names[0]["name"]
+                elif snapd.get("legacy_hold_adopted"):
+                    await conn.execute("UPDATE hosts SET unowned_hold_notified = FALSE WHERE id = %s",
+                                       (host_id,))
         if "phased_updates" in result:
             await conn.execute("UPDATE hosts SET phased_updates = %s WHERE id = %s",
                                (list(result["phased_updates"] or []), host_id))
+    if unowned_report:
+        await notify.emit("snapd.unowned_hold", f"{unowned_report}: snap refresh hold needs attention",
+                          "An indefinite snap hold has no FleetWright marker. Turning snap "
+                          "management off will not release it; release it explicitly on the host page.",
+                          notify.url(f"/hosts/{host_id}"))
     # Ubuntu severities come from Canonical's feed. Do it after recording so a
     # slow feed never holds up the scan, the agent's session or a run's window.
     if any(p.get("is_security") and not p.get("severity") for p in pending):
