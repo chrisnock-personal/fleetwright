@@ -1,0 +1,109 @@
+"""The HTTPS private key is encrypted at rest with FLEETWRIGHT_SECRET_KEY (issue #34)."""
+
+import ssl
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from fleetwright import config, tls
+
+OLD_KEY = "old-secret-key-0123456789abcdef"
+NEW_KEY = "new-secret-key-0123456789abcdef"
+
+
+@pytest.fixture
+def tls_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "TLS_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "PUBLIC_URL", "https://fw.example:8443")
+    monkeypatch.setattr(config, "TLS_NAMES", "")
+    monkeypatch.setattr(config, "SECRET_KEY", OLD_KEY)
+    monkeypatch.setattr(config, "SECRET_KEY_PREVIOUS", [])
+    return tmp_path
+
+
+def _pair():
+    """A self-signed certificate and its plaintext key, as PEM strings."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fw.example")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(days=30))
+            .sign(key, hashes.SHA256()))
+    key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()).decode()
+    return cert.public_bytes(serialization.Encoding.PEM).decode(), key_pem
+
+
+def _loads(password: str) -> bool:
+    try:
+        ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(
+            tls.cert_path(), tls.key_path(), password=password)
+        return True
+    except ssl.SSLError:
+        return False
+
+
+def test_generated_key_is_encrypted_on_disk(tls_dir):
+    tls.generate_self_signed()
+    on_disk = tls.key_path().read_text()
+    assert "ENCRYPTED PRIVATE KEY" in on_disk
+    assert "BEGIN PRIVATE KEY" not in on_disk
+    assert tls.ensure() == tls.key_password(OLD_KEY)
+    assert _loads(tls.key_password())
+
+
+def test_key_file_is_not_readable_by_others(tls_dir):
+    tls.generate_self_signed()
+    assert tls.key_path().stat().st_mode & 0o077 == 0
+
+
+def test_legacy_plaintext_key_is_encrypted_in_place(tls_dir):
+    cert_pem, key_pem = _pair()
+    (tls_dir / tls.CERT).write_text(cert_pem)
+    (tls_dir / tls.KEY).write_text(key_pem)
+    password = tls.ensure()
+    assert "ENCRYPTED PRIVATE KEY" in tls.key_path().read_text()
+    assert _loads(password)
+
+
+def test_key_is_rewritten_under_the_new_secret_and_old_key_can_go(tls_dir, monkeypatch):
+    tls.generate_self_signed()
+    monkeypatch.setattr(config, "SECRET_KEY", NEW_KEY)
+    monkeypatch.setattr(config, "SECRET_KEY_PREVIOUS", [OLD_KEY])
+    password = tls.ensure()
+    assert password == tls.key_password(NEW_KEY)
+    assert _loads(password)
+    # Once re-encrypted, the old key is no longer needed.
+    monkeypatch.setattr(config, "SECRET_KEY_PREVIOUS", [])
+    assert tls.ensure() == tls.key_password(NEW_KEY)
+
+
+def test_key_none_of_the_secrets_opens_is_refused_not_replaced(tls_dir, monkeypatch):
+    tls.generate_self_signed()
+    before = tls.cert_path().read_bytes()
+    monkeypatch.setattr(config, "SECRET_KEY", NEW_KEY)
+    with pytest.raises(tls.UndecryptableKey, match="FLEETWRIGHT_SECRET_KEY_PREVIOUS"):
+        tls.ensure()
+    assert tls.cert_path().read_bytes() == before  # no new self-signed certificate
+
+
+def test_uploaded_key_is_stored_encrypted_and_no_plaintext_is_written(tls_dir):
+    cert_pem, key_pem = _pair()
+    tls.install_uploaded(cert_pem, key_pem)
+    stored = tls.key_path().read_text()
+    assert "ENCRYPTED PRIVATE KEY" in stored
+    assert key_pem.strip().splitlines()[1] not in stored
+    # Nothing left behind besides the cert, the encrypted key, and the check folder's removal.
+    assert sorted(p.name for p in tls_dir.iterdir()) == [tls.CERT, tls.KEY]
+    assert _loads(tls.key_password())
+
+
+def test_wrong_secret_key_length_is_still_a_config_error(tls_dir, monkeypatch):
+    monkeypatch.setattr(config, "SECRET_KEY", "short")
+    with pytest.raises(Exception, match="too short"):
+        tls.key_password()
