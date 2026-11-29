@@ -263,9 +263,10 @@ _UNSET = object()
 @action("hosts.edit", "operator")
 async def edit(who: Principal, host_id: int, *, name=_UNSET, address=_UNSET, port=_UNSET, credential_id=_UNSET,
                group_id=_UNSET, tags=_UNSET, held=_UNSET, manage_snaps=_UNSET,
-               known_hosts=_UNSET) -> dict:
+               known_hosts=_UNSET, release_unowned_hold: bool = False) -> dict:
     """Change a host's name, group, tags, "never install" list, snap management, and
-    (SSH hosts) address, port, key and recorded host keys (empty known_hosts clears them)."""
+    (SSH hosts) address, port, key and recorded host keys (empty known_hosts clears them).
+    An explicit operator release queues one scan that unholds a hold we never owned."""
     h = await _get(host_id)
     keys = None
     if known_hosts is not _UNSET and h["mode"] == "ssh":
@@ -281,6 +282,13 @@ async def edit(who: Principal, host_id: int, *, name=_UNSET, address=_UNSET, por
             await db.execute("UPDATE hosts SET manage_snaps = %s, snap_release_pending = %s WHERE id = %s",
                              want, not want, host_id)
             await fleet.queue_scan([host_id])
+    snapd = h.get("snapd")
+    if release_unowned_hold and isinstance(snapd, dict) and snapd.get("unowned_hold"):
+        # Only an explicit click on the host page's warning releases an admin's
+        # hold; an administrative setting change never touches it.
+        await db.execute("UPDATE hosts SET snap_unowned_release_pending = TRUE WHERE id = %s", host_id)
+        await fleet.queue_scan([host_id])
+        await db.audit(who.actor, f"Explicitly released the snap hold on {h['name']}")
     if name is not _UNSET and name != h["name"]:
         if not NAME_RE.match(str(name)):
             raise invalid("Names use letters, digits, dots, dashes and underscores.")

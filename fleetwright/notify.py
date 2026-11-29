@@ -37,8 +37,9 @@ EVENTS = {
     "approval": "A booked install needs approval",
     "critical": "A critical security update appeared",
     "backup": "A backup failed, or none has been made for over a day",
+    "snapd.unowned_hold": "An indefinite snap hold isn't owned by FleetWright",
 }
-DEFAULT_EVENTS = ["run_failed", "unreachable", "approval", "critical", "backup"]
+DEFAULT_EVENTS = ["run_failed", "unreachable", "approval", "critical", "backup", "snapd.unowned_hold"]
 KINDS = {"email": "Email", "webhook": "Webhook", "ntfy": "ntfy"}
 UNREACHABLE_GRACE_DEFAULT = 30          # minutes, a setting on the Notifications page
 MAX_ATTEMPTS = 8                        # 1, 2, 4 … 128 minutes apart: about four hours

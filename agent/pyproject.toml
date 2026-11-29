@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fleetwright-agent"
-version = "0.4.1"
+version = "0.4.3"
 description = "The FleetWright agent: runs the server's package operations on a host, over one outbound WebSocket"
 readme = "README.md"
 requires-python = ">=3.10"
