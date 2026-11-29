@@ -36,7 +36,7 @@ import sys
 import time
 import uuid
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -158,6 +158,7 @@ def facts() -> dict:
         "instance_id": instance_id(),
         "os_id": osr.get("ID", ""),
         "os_version": osr.get("VERSION_ID", ""),
+        "os_codename": osr.get("VERSION_CODENAME", ""),
         "os_pretty": osr.get("PRETTY_NAME", ""),
         "family": family(),
         "kernel": os.uname().release,
@@ -188,8 +189,9 @@ def parse_apt_simulation(text: str) -> list[dict]:
         security = any(p.endswith("-security") for p in pockets)
         pending.append({
             "name": name, "arch": arch, "current": current or None, "available": available,
-            "source": ",".join(pockets), "is_security": security, "is_kernel": is_kernel(name),
-            "kind": "security" if security else "bugfix", "severity": None, "advisory": None,
+            "source": ",".join(pockets), "source_pkg": "", "is_security": security,
+            "is_kernel": is_kernel(name), "kind": "security" if security else "bugfix",
+            "severity": None, "advisory": None,
         })
     return pending
 
@@ -205,12 +207,33 @@ def apt_installed() -> dict[str, str]:
     return found
 
 
+def apt_source_packages(names: list[str]) -> dict[str, str]:
+    """Binary package -> source package, from the installed package database.
+
+    Ubuntu's CVE data is per source package (libssl3t64 comes from openssl), so
+    the server needs this to look a binary update's severity up.
+    """
+    if not names:
+        return {}
+    _, out = run(["dpkg-query", "-W", "-f", "${Package}\t${Source}\n"], quiet=True)
+    wanted, found = set(names), {}
+    for line in out.splitlines():
+        pkg, _, src = line.partition("\t")
+        if pkg in wanted:
+            found[pkg] = src.split(" ")[0] or pkg
+    return found
+
+
 def apt_scan(log, refresh: bool) -> list[dict]:
     if refresh:
         run(["apt-get", "update", "-q"] + APT_OPTS[:2], log, env=APT_ENV)
     _, out = run(["apt-get", "-s", "upgrade", "--with-new-pkgs"] + APT_OPTS[:2], log,
                  env=APT_ENV, quiet=True)
-    return parse_apt_simulation(out)
+    pending = parse_apt_simulation(out)
+    sources = apt_source_packages([p["name"] for p in pending])
+    for p in pending:
+        p["source_pkg"] = sources.get(p["name"], p["name"])
+    return pending
 
 
 def apt_reboot_required() -> bool:
@@ -247,8 +270,9 @@ def parse_dnf_check_upgrade(text: str) -> list[dict]:
             continue  # headers, "Obsoleting packages" continuation lines
         name, _, arch = parts[0].rpartition(".")
         pending.append({"name": name, "arch": arch, "current": None, "available": parts[1],
-                        "source": parts[2], "is_security": False, "is_kernel": is_kernel(name),
-                        "kind": "bugfix", "severity": None, "advisory": None})
+                        "source": parts[2], "source_pkg": "", "is_security": False,
+                        "is_kernel": is_kernel(name), "kind": "bugfix", "severity": None,
+                        "advisory": None})
     return pending
 
 

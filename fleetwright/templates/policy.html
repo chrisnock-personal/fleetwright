@@ -47,7 +47,7 @@
             <option value="">Any severity</option>
             {% for s in severities %}<option value="{{ s }}" {{ 'selected' if sel.min_severity == s }}>{{ s|capitalize }}{{ ' and above' if s != 'critical' else ' only' }}</option>{% endfor %}
           </select>
-          <span class="help">Fedora advisories carry a severity. Ubuntu's package lists don't, so its security updates always count.</span>
+          <span class="help">Fedora advisories carry a severity. For Ubuntu, FleetWright looks it up from Canonical's CVE data after each scan; an update it can't classify counts at any level.</span>
         </div>
         <div class="field" data-show-if="what=kinds"><label for="include">Also always include</label><input class="input mono" id="include" name="include" value="{{ (sel.include or [])|join(', ') }}" placeholder="openssl*, curl"></div>
         <div class="field"><label for="exclude">Never install</label><input class="input mono" id="exclude" name="exclude" value="{{ (sel.exclude or [])|join(', ') }}" placeholder="nginx, postgresql-*"><span class="help">On top of each host's own held list.</span></div>
