@@ -23,8 +23,8 @@ services:
     build: .
     image: localhost/fleetwright:latest
     restart: unless-stopped
-    # One process: the first-run setup code, the sign-in throttle and the
-    # agents' WebSockets live in its memory.
+    # One process: agents' WebSockets live in its memory. The setup code and
+    # sign-in throttle are in Postgres, so more web processes can be added later.
     depends_on:
       db:
         condition: service_healthy

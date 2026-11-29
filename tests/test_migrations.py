@@ -89,9 +89,9 @@ def test_initial_migration_covers_the_schema():
 def test_yoyo_loads_every_sql_migration():
     migrations = read_migrations(str(db.MIGRATIONS_DIR))
     ids = {m.id for m in migrations}
-    # This branch stacks on 0004 and adds 0005 (issue #14).
+    # This branch stacks on 0005 and adds 0006 (issue #22).
     assert ids == {"0001.initial-schema", "0002.ubuntu-severity", "0003.snaps",
-                   "0004.ssh-known-hosts", "0005.phased-updates"}
+                   "0004.ssh-known-hosts", "0005.phased-updates", "0006.login-state"}
     assert not list(db.MIGRATIONS_DIR.glob("*.rollback.sql"))  # forward-only by design
     for migration in migrations:
         migration.load()
