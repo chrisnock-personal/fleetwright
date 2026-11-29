@@ -492,13 +492,11 @@ def cmd_run_start(args, out: Out, api: Client):
     return wait_for(api, r["run_id"], out, follow=args.follow)
 
 
-def dry_run(api: Client, out: Out, kind: str, body: dict, picked: list[str]) -> int:
-    """What a run would do now, without starting it."""
+def preview_run(api: Client, kind: str, body: dict, picked: list[str]) -> dict:
+    """What a run would do now, without starting it. Shared by `--dry-run` and the MCP preview tool."""
     if kind != "apply":
         hosts = api.post("/policies/preview", {"target": body["target"], "selection": {"mode": "all"}})["hosts"]
-        r = {"would": kind, "hosts": hosts}
-        out.data(r) if out.json else out.say(f"Would {kind.replace('_', ' ')} {hosts} host{'s' if hosts != 1 else ''}.")
-        return OK
+        return {"would": kind, "hosts": hosts}
     if picked:
         rows, missing = [], []
         for hid in body["target"]["hosts"]:
@@ -509,13 +507,25 @@ def dry_run(api: Client, out: Out, kind: str, body: dict, picked: list[str]) -> 
                                  "would_install": pending[name]["available"]})
                 else:
                     missing.append({"host": hid, "package": name})
+        return {"would_install": rows, "not_pending": missing}
+    return api.post("/policies/preview", {"target": body["target"], "selection": body["selection"]})
+
+
+def dry_run(api: Client, out: Out, kind: str, body: dict, picked: list[str]) -> int:
+    """What a run would do now, without starting it."""
+    r = preview_run(api, kind, body, picked)
+    if kind != "apply":
+        hosts = r["hosts"]
+        out.data(r) if out.json else out.say(f"Would {kind.replace('_', ' ')} {hosts} host{'s' if hosts != 1 else ''}.")
+        return OK
+    if picked:
+        rows, missing = r["would_install"], r["not_pending"]
         out.table(rows, [("host", "host"), ("package", "package"), ("installed", "installed"),
-                         ("would_install", "would install")], whole={"would_install": rows, "not_pending": missing})
+                         ("would_install", "would install")], whole=r)
         if missing and not out.json:
             out.say("Not pending, so a run would refuse: "
                     + ", ".join(f"{m['package']} on host {m['host']}" for m in missing))
         return USAGE if missing else OK
-    r = api.post("/policies/preview", {"target": body["target"], "selection": body["selection"]})
     if out.json:
         out.data(r)
     else:
@@ -885,6 +895,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("logout", cmd_logout, "Forget a profile and its token")
     cmd("profiles", cmd_profiles, "The servers you've logged in to")
     cmd("whoami", cmd_whoami, "Who your token acts as, with which role")
+    cmd("mcp", cmd_mcp, "MCP server for AI assistants, over stdio (JSON-RPC, one message per line)")
     cmd("overview", cmd_overview, "The fleet at a glance, and what needs attention")
 
     hosts = sub.add_parser("hosts", help="Find, add and change hosts", parents=[common],
@@ -1108,6 +1119,12 @@ def build_parser() -> argparse.ArgumentParser:
 def cmd_help(args, out: Out):
     build_parser().parse_args([*args.topic, "--help"])
     return OK
+
+
+def cmd_mcp(args, out: Out, api: Client):
+    """Serve MCP on stdout; every reply is JSON-RPC. Nothing else may write to stdout."""
+    from .mcp import MCPServer
+    return MCPServer(api).serve()
 
 
 def cmd_completion(args, out: Out):
