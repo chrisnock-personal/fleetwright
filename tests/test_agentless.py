@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from fleetwright import gateway, pkgops, sshrun
+from fleetwright import gateway, sshrun
 from fleetwright.pkgops import RESULT_PREFIX
 
 ROOT = Path(__file__).resolve().parent.parent
