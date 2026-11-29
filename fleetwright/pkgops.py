@@ -4,9 +4,10 @@ pkgops.py
 ~~~~~~~~~
 Everything FleetWright does on a host, in one standard-library-only file.
 
-The agent imports it. For agentless (SSH) hosts the server pipes this same
-file to ``sudo python3 - <op>`` on the host, so both ways of reaching a host
-run exactly the same code.
+The agent imports it. For agentless (SSH) hosts the server runs a root-owned
+copy installed on the host through sudo, so both ways of reaching a host run
+exactly the same code. That copy is never sent over SSH: sudo is limited to
+the installed file, not to python3.
 
 Run as a script it prints progress lines, then one final line:
     FWRESULT {"ok": true, ...}
@@ -35,7 +36,7 @@ import sys
 import time
 import uuid
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
