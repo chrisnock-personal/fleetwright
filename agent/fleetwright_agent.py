@@ -10,11 +10,14 @@ and can replace its own two files with the server's (agent_update): each is
 fetched over the same verified HTTPS and must match the SHA-256 the server
 sent over the WebSocket.
 
-    fleetwright_agent.py enroll <server url> <enrolment token> [--ca server.pem] [--insecure]
-    fleetwright_agent.py run
-    fleetwright_agent.py scan          # one scan, printed, for checking
+    fleetwright-agent enroll <server url> <enrolment token> [--ca server.pem] [--insecure]
+    fleetwright-agent run
+    fleetwright-agent scan             # one scan, printed, for checking
 
-Needs python3 and python3-websockets (both packaged on Ubuntu and Fedora).
+The same commands run as `python3 fleetwright_agent.py …` from a checkout, and
+as `fleetwright-agent …` when installed from PyPI (`pip install fleetwright-agent`).
+Needs python3 and websockets (packaged as python3-websockets on Ubuntu and Fedora,
+or installed with the package).
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pkgops  # noqa: E402
 
-AGENT_VERSION = "0.3.1"
+AGENT_VERSION = "0.4.0"
 AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 # The files a self-update may replace; the server can't name any other path.
 BUNDLE_FILES = ("fleetwright_agent.py", "pkgops.py")
@@ -365,6 +368,11 @@ def main(argv: list[str]) -> int:
         return 0
     print(__doc__)
     return 2
+
+
+def cli() -> int:
+    """The ``fleetwright-agent`` console script: main() with the command line's argv."""
+    return main(sys.argv[1:])
 
 
 if __name__ == "__main__":
