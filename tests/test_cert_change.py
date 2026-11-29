@@ -72,6 +72,7 @@ def test_agent_acknowledges_the_certificate_it_just_trusted(tmp_path, monkeypatc
     monkeypatch.setitem(sys.modules, "pkgops", pkgops)
     monkeypatch.setattr(tls.config, "TLS_DIR", str(tmp_path))
     monkeypatch.setattr(tls.config, "PUBLIC_URL", "https://fw.example:8443")
+    monkeypatch.setattr(tls.config, "SECRET_KEY", "cert-change-test-secret-key-0123456789")
     tls.generate_self_signed()
     pem = tls.leaf_pem()
     cfg = {"trust": []}

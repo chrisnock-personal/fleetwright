@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
-from . import config, tls
+from . import config, security, tls
 
 log = logging.getLogger("fleetwright.serve")
 
@@ -45,13 +45,19 @@ async def main() -> None:
         log.warning("FLEETWRIGHT_TLS=off: serving plain HTTP on 8080. Put a TLS proxy in front.")
         await uvicorn.Server(uvicorn.Config("fleetwright.web:app", host="0.0.0.0", port=8080, **common)).serve()
         return
-    tls.ensure()
+    problem = security.secret_key_problem()
+    if problem:
+        raise SystemExit(problem)  # the HTTPS key is encrypted with this secret
+    try:
+        password = tls.ensure()
+    except tls.UndecryptableKey as e:
+        raise SystemExit(f"HTTPS cannot start: {e}") from None
     info = tls.current()
     log.info("HTTPS certificate: %s, SHA-256 %s%s", ", ".join(info.names), info.sha256,
              " (self-signed)" if info.self_signed else "")
     https = uvicorn.Server(uvicorn.Config(
         "fleetwright.web:app", host="0.0.0.0", port=8443, ssl_certfile=str(tls.cert_path()),
-        ssl_keyfile=str(tls.key_path()), **common))
+        ssl_keyfile=str(tls.key_path()), ssl_keyfile_password=password, **common))
     redirect = uvicorn.Server(uvicorn.Config(redirect_app, host="0.0.0.0", port=8080, log_level="warning"))
     redirect.install_signal_handlers = lambda: None
     side = asyncio.create_task(redirect.serve())
