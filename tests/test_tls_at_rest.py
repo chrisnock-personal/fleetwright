@@ -115,6 +115,31 @@ def test_an_unopenable_backup_pair_is_dropped(tls_dir):
     assert not (tls_dir / f"{tls.CERT}.prev").exists()
 
 
+@pytest.mark.parametrize("backup_kind", ["plaintext", "unopenable"])
+def test_wrong_secret_leaves_main_key_and_backup_pair_untouched(tls_dir, monkeypatch, backup_kind):
+    """A typo in FLEETWRIGHT_SECRET_KEY must not destroy the rollback pair
+    before the main key fails to open (Bob's #68 review)."""
+    tls.generate_self_signed()
+    prev_cert = tls_dir / f"{tls.CERT}.prev"
+    prev_key = tls_dir / f"{tls.KEY}.prev"
+    if backup_kind == "plaintext":
+        cert_pem, key_pem = _pair()
+        prev_cert.write_text(cert_pem)
+        prev_key.write_text(key_pem)
+    else:
+        prev_cert.write_text("not a certificate")
+        prev_key.write_text("not a key")
+    before = {p: p.read_bytes() for p in (
+        tls.cert_path(), tls.key_path(), prev_cert, prev_key)}
+
+    monkeypatch.setattr(config, "SECRET_KEY", NEW_KEY)
+    with pytest.raises(tls.UndecryptableKey):
+        tls.ensure()
+
+    for path, data in before.items():
+        assert path.read_bytes() == data, f"{path.name} changed with a wrong secret"
+
+
 def test_an_undecryptable_key_exits_with_a_clear_message(tls_dir, monkeypatch):
     tls.generate_self_signed()
     cert = tls.cert_path().read_bytes()

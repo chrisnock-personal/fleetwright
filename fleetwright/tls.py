@@ -161,7 +161,12 @@ def unlock_key(path: Path) -> str:
 
 def _secure_backup_key() -> None:
     """Encrypt a plaintext/old-secret backup left by an upgrade, or drop an
-    unopenable pair so a bad rollback can't stop start-up."""
+    unopenable pair so a bad rollback can't stop start-up.
+
+    Call only after the main key has opened with the current secret: a mistyped
+    FLEETWRIGHT_SECRET_KEY must not destroy the rollback pair before start-up
+    fails on the main key (the backup can't be recovered after fixing the
+    secret)."""
     prev_key = tls_dir() / f"{KEY}.prev"
     if not prev_key.exists():
         return
@@ -175,9 +180,12 @@ def _secure_backup_key() -> None:
 def ensure() -> str:
     """Make sure a loadable certificate is there: roll back a bad upload, or generate one.
     Returns the password the key file is encrypted with (pass it to the server)."""
-    _secure_backup_key()
     if cert_path().exists() and key_path().exists():
+        # Unlock the main key first. Only then is the current secret known to
+        # be right; touching *.prev earlier would delete the only rollback
+        # copy on a typo (Bob's #68 review).
         password = unlock_key(key_path())
+        _secure_backup_key()
         try:
             ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(
                 cert_path(), key_path(), password=password)
