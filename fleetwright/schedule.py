@@ -30,6 +30,9 @@ def next_run(repeat: str, at_time: time, after: datetime, weekdays=None, monthda
 
 
 def describe(policy: dict) -> str:
+    if policy["repeat"] == "asap":
+        hours = int(policy.get("max_hours") or 4)
+        return f"As soon as a critical update is found (within {hours} h)"
     t = policy["at_time"].strftime("%H:%M")
     hours = policy["window_minutes"] / 60
     window = f"{hours:g} h window" if hours >= 1 else f"{policy['window_minutes']} min window"
