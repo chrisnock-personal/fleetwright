@@ -195,9 +195,9 @@ def test_hosts_without_snapd_are_quiet(tmp_path, monkeypatch):
 
 def test_scan_puts_snaps_in_the_result_without_losing_package_updates(snapd, monkeypatch):
     monkeypatch.setattr(pkgops, "family", lambda: "apt")
-    monkeypatch.setattr(pkgops, "apt_scan", lambda log, refresh: [
+    monkeypatch.setattr(pkgops, "apt_scan", lambda log, refresh: ([
         {"name": "curl", "arch": "amd64", "current": "1", "available": "2", "source": "apt",
-         "is_security": True, "is_kernel": False, "kind": "bugfix"}])
+         "is_security": True, "is_kernel": False, "kind": "bugfix"}], []))
     monkeypatch.setattr(pkgops, "apt_reboot_required", lambda: False)
     monkeypatch.setattr(pkgops, "apt_holds", lambda: [])
     monkeypatch.setattr(pkgops, "auto_updates", lambda fam: [])
@@ -256,7 +256,7 @@ def _fake_apply(monkeypatch, snap):
         revision_calls[0] += 1
         return {snap["name"]: snap["current"] if i % 2 == 0 else snap["available"]}
     monkeypatch.setattr(pkgops, "family", lambda: "apt")
-    monkeypatch.setattr(pkgops, "apt_scan", lambda log, refresh: [])
+    monkeypatch.setattr(pkgops, "apt_scan", lambda log, refresh: ([], []))
     monkeypatch.setattr(pkgops, "apt_reboot_required", lambda: False)
     monkeypatch.setattr(pkgops, "apt_holds", lambda: [])
     monkeypatch.setattr(pkgops, "auto_updates", lambda fam: [])

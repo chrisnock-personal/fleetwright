@@ -61,7 +61,10 @@ otherwise.
   for SSH hosts the worker runs a root-owned copy installed on the host, with
   sudo limited to that one file. Ubuntu:
   `apt-get -s upgrade --with-new-pkgs`, security from the `-security` pocket.
-  Fedora: `dnf check-upgrade` plus `dnf advisory list --json` for type and
+  Ubuntu's phased updates are found by repeating the simulation with
+  `APT::Get::Always-Include-Phased-Updates=true`; they stay out of the pending
+  counts and are listed separately on the host page. Fedora:
+  `dnf check-upgrade` plus `dnf advisory list --json` for type and
   severity, `dnf needs-restarting -r`.
 - **Runs and tasks**: a run is split into one task per host, in batches (an
   optional canary host first). The worker opens the next batch when the

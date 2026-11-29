@@ -384,6 +384,9 @@ async def record_scan(host_id: int, result: dict) -> None:
             else:
                 await conn.execute("UPDATE hosts SET snapd = %s WHERE id = %s",
                                    (J(result["snapd"]), host_id))
+        if "phased_updates" in result:
+            await conn.execute("UPDATE hosts SET phased_updates = %s WHERE id = %s",
+                               (list(result["phased_updates"] or []), host_id))
     # Ubuntu severities come from Canonical's feed. Do it after recording so a
     # slow feed never holds up the scan, the agent's session or a run's window.
     if any(p.get("is_security") and not p.get("severity") for p in pending):
