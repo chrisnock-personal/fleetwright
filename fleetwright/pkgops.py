@@ -41,7 +41,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -321,19 +321,34 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
         except OpError as e:
             out["error"] = f"couldn't hold snap refreshes: {str(e).splitlines()[0]}"
     elif manage_snaps:
-        out["managed_hold"] = _hold_marked() or _hold_forever(refresh.get("hold"))
+        forever = _hold_forever(refresh.get("hold"))
+        if forever and not _hold_marked():
+            # A hold left by FleetWright before it wrote markers (or by an
+            # admin before management was enabled) would otherwise never be
+            # released when management is turned off. Take ownership now.
+            try:
+                _mark_hold()
+            except OpError as e:
+                out["error"] = f"couldn't record the existing snap hold: {str(e).splitlines()[0]}"
+        out["managed_hold"] = _hold_marked() or forever
     elif release_snaps:
-        try:
-            if _release_held_snaps(log):
-                if log:
-                    log("snap auto-refreshes released (FleetWright no longer manages snaps)")
-                out["refresh"]["hold"] = ""
-                out["managed_hold"] = False
-                out["release"]["released"] = True
-            elif log:
+        if not _hold_marked():
+            # Nothing of ours to unhold. Clear the pending flag so scans stop
+            # retrying; an admin's own hold stays exactly as it is.
+            out["release"]["released"] = True
+            out["managed_hold"] = False
+            if log:
                 log("no FleetWright snap hold to release (an admin's hold is left alone)")
-        except OpError as e:
-            out["error"] = f"couldn't release the snap refresh hold: {str(e).splitlines()[0]}"
+        else:
+            try:
+                if _release_held_snaps(log):
+                    if log:
+                        log("snap auto-refreshes released (FleetWright no longer manages snaps)")
+                    out["refresh"]["hold"] = ""
+                    out["managed_hold"] = False
+                    out["release"]["released"] = True
+            except OpError as e:
+                out["error"] = f"couldn't release the snap refresh hold: {str(e).splitlines()[0]}"
 
     try:
         installed = snapd_request("GET", "/v2/snaps") or []

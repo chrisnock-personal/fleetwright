@@ -138,14 +138,32 @@ def test_managing_snaps_holds_auto_refreshes_and_marks_the_hold(snapd, monkeypat
     assert result["refresh"]["hold"] == "forever" and marker.exists()
 
 
-def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch):
+def test_a_second_scan_does_not_repeat_the_hold(snapd, monkeypatch, tmp_path):
     snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
                                                                         hold="2316-01-01T00:00:00Z"))
+    marker = tmp_path / "snap-hold"
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
     calls = []
     monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
     result = pkgops.snap_scan(_quiet, manage_snaps=True)
     assert calls == []
-    assert result["managed"] and result["managed_hold"]
+    assert result["managed"] and result["managed_hold"] and marker.exists()
+
+
+def test_an_existing_indefinite_hold_is_taken_over_and_can_be_released(snapd, monkeypatch, tmp_path):
+    """A hold left by the first snap release has no marker; don't strand it."""
+    snapd.responses["/v2/system-info"] = dict(SYSTEM_INFO, refresh=dict(SYSTEM_INFO["refresh"],
+                                                                        hold="2316-01-01T00:00:00Z"))
+    marker = tmp_path / "snap-hold"
+    monkeypatch.setattr(pkgops, "SNAP_HOLD_MARKER", str(marker))
+    calls = []
+    monkeypatch.setattr(pkgops, "snap_cli", lambda args, log=None: calls.append(args) or (0, ""))
+    result = pkgops.snap_scan(_quiet, manage_snaps=True)
+    assert calls == [] and marker.exists() and result["managed_hold"]
+
+    released = pkgops.snap_scan(_quiet, release_snaps=True)
+    assert calls == [["refresh", "--unhold"]] and not marker.exists()
+    assert released["release"] == {"requested": True, "released": True}
 
 
 def test_turning_management_off_releases_the_hold_once(snapd, monkeypatch, tmp_path):
@@ -171,7 +189,9 @@ def test_an_admins_own_hold_is_never_released(snapd, monkeypatch, tmp_path):
     result = pkgops.snap_scan(_quiet, release_snaps=True)
     assert calls == []
     assert result["refresh"]["hold"] == "2316-01-01T00:00:00Z"
-    assert result["release"] == {"requested": True, "released": False}
+    # Nothing of ours to release: report done so the pending flag clears,
+    # without unholding the admin's hold.
+    assert result["release"] == {"requested": True, "released": True}
 
 
 def test_a_failed_release_keeps_the_marker_and_reports_failure(snapd, monkeypatch, tmp_path):
@@ -342,6 +362,15 @@ def test_a_failed_snap_release_keeps_the_pending_flag(monkeypatch):
                                                 "release": {"requested": True, "released": False}}}))
     snapd_updates = [(sql, args) for sql, args in fake.statements if "snapd =" in sql]
     assert len(snapd_updates) == 1 and "snap_release_pending" not in snapd_updates[0][0]
+
+
+def test_a_no_op_snap_release_clears_the_pending_flag(monkeypatch):
+    fake = FakeDB()
+    monkeypatch.setattr(fleet, "db", fake)
+    asyncio.run(fleet.record_scan(7, {"snapd": {"present": True,
+                                                "release": {"requested": True, "released": True}}}))
+    snapd_updates = [(sql, args) for sql, args in fake.statements if "snapd =" in sql]
+    assert len(snapd_updates) == 1 and "snap_release_pending" in snapd_updates[0][0]
 
 
 def test_record_changes_keeps_the_source_of_a_snap_refresh(monkeypatch):
