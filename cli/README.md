@@ -6,9 +6,11 @@ for scripts, CI pipelines and AI agents: every command can answer in JSON, and
 the exit codes are stable.
 
 ```bash
-pipx install ./cli          # from a FleetWright checkout; Python 3.10+, no other dependencies
+pipx install fleetwright-cli   # once published; Python 3.10+, no other dependencies
 fw login --url https://fleetwright:8443
 ```
+
+From a FleetWright checkout, `pipx install ./cli` installs the same package.
 
 `fw login` asks for a token (make one on your Account page in FleetWright). If
 the server's certificate is FleetWright's own self-signed one, it shows its
@@ -16,7 +18,7 @@ SHA-256 fingerprint to compare with **Settings → HTTPS**, then accepts only th
 certificate from then on. The check happens before the token is sent, so a
 different server never sees it. Use `--fingerprint` to pass the value from that page directly.
 The token goes into the OS keyring when the `keyring` package is installed
-(`pipx install './cli[keyring]'`), otherwise into `~/.config/fleetwright/cli.json`,
+(`pipx install 'fleetwright-cli[keyring]'`), otherwise into `~/.config/fleetwright/cli.json`,
 readable only by you. `FW_URL`, `FW_TOKEN` and `FW_FINGERPRINT` work without any
 login, which is handy in CI.
 

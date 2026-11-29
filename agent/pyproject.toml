@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fleetwright-agent"
+version = "0.4.0"
+description = "The FleetWright agent: runs the server's package operations on a host, over one outbound WebSocket"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["fleetwright", "package updates", "apt", "dnf", "agent", "systemd"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = ["websockets>=12"]
+
+[project.urls]
+Homepage = "https://github.com/chrisnock-personal/fleetwright"
+Repository = "https://github.com/chrisnock-personal/fleetwright"
+Issues = "https://github.com/chrisnock-personal/fleetwright/issues"
+
+[project.scripts]
+fleetwright-agent = "fleetwright_agent:cli"
+
+# pkgops.py is a symlink to ../fleetwright/pkgops.py: the agent and the server's
+# SSH path run exactly the same file, and this distribution ships both modules
+# side by side, as the served installer does.
+[tool.setuptools]
+py-modules = ["fleetwright_agent", "pkgops"]
