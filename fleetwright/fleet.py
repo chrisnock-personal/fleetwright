@@ -261,9 +261,55 @@ async def abort_run(run_id: int, actor: str) -> None:
 
 # ─── Policies and bookings ──────────────────────────────────────────────────
 
+async def schedule_asap(p: dict, t: datetime) -> None:
+    """Start a run for critical security updates a scan found recently (GH #11).
+
+    An update is dispatched once per policy: `asap_dispatches` is claimed with
+    ON CONFLICT DO NOTHING, so a second worker ticking at the same time sees
+    the claim and cannot start a duplicate run. A run already in progress
+    blocks a new one -a scan landing mid-run joins that run's hosts on the
+    next sweep, rather than stacking a second batch on the same hosts.
+    """
+    active = await db.fetchone("""SELECT id FROM runs WHERE policy_id = %s
+                                  AND status IN ('queued', 'running', 'paused') LIMIT 1""", p["id"])
+    if active:
+        return
+    host_ids = await resolve_target(p["target"])
+    if not host_ids:
+        return
+    max_hours = max(1, min(72, int(p.get("max_hours") or 4)))
+    rows = await db.fetch("""SELECT u.host_id, u.name, u.arch FROM pending_updates u
+                              WHERE u.host_id = ANY(%s) AND u.severity = 'critical' AND u.is_security
+                                AND u.current IS NOT NULL
+                                AND u.first_seen_at >= NOW() - make_interval(hours => %s)
+                                AND NOT EXISTS (SELECT 1 FROM asap_dispatches d
+                                                 WHERE d.policy_id = %s AND d.host_id = u.host_id
+                                                   AND d.name = u.name AND d.arch = u.arch)""",
+                          host_ids, max_hours, p["id"])
+    if not rows:
+        return
+    claimed = await db.execute("""INSERT INTO asap_dispatches (policy_id, host_id, name, arch)
+                                  VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                               [(p["id"], r["host_id"], r["name"], r["arch"] or "") for r in rows])
+    if not claimed:
+        return   # another worker claimed these updates first
+    run_id = await create_run(
+        kind="apply", title=f"{p['name']}: critical", actor="schedule",
+        host_ids=sorted({r["host_id"] for r in rows}),
+        selection=p["selection"], batch_size=p["batch_size"], batch_percent=p["batch_percent"],
+        canary=p["canary"], max_failures=p["max_failures"], reboot=p["reboot"],
+        window_end=t + timedelta(hours=max_hours), policy_id=p["id"])
+    await db.execute("UPDATE policies SET last_run_id = %s WHERE id = %s", run_id, p["id"])
+    log.info("policy %s: started run #%s for %s critical updates found within %s h",
+             p["name"], run_id, len(rows), max_hours)
+
+
 async def schedule_tick() -> None:
     t = now()
     for p in await db.fetch("SELECT * FROM policies WHERE enabled"):
+        if p["repeat"] == "asap":
+            await schedule_asap(p, t)
+            continue
         if p["next_run_at"] is None:
             nxt = next_run(p["repeat"], p["at_time"], t, p["weekdays"], p["monthday"])
             await db.execute("UPDATE policies SET next_run_at = %s WHERE id = %s", nxt, p["id"])
@@ -342,24 +388,34 @@ async def record_scan(host_id: int, result: dict) -> None:
     if result.get("facts"):
         await record_facts(host_id, result["facts"])
     pending = result.get("pending") or []
+    # Scans replace the whole pending set. Keep the first-seen time of an
+    # unchanged update (#11): an ASAP policy's deadline runs from when the
+    # update appeared, not from the last scan. A changed version is new.
+    previous = {(r["name"], r["arch"]): r for r in await db.fetch(
+        "SELECT name, arch, available, first_seen_at FROM pending_updates WHERE host_id = %s", host_id)}
     known = {(r["name"], r["advisory"]) for r in await db.fetch(
         "SELECT name, advisory FROM pending_updates WHERE host_id = %s AND severity = 'critical'", host_id)}
     new_critical = sorted({(p["name"], p.get("advisory")) for p in pending
                            if p.get("severity") == "critical" and p.get("current") is not None} - known)
+    rows = []
+    for p in pending:
+        arch = p.get("arch") or ""
+        old = previous.get((p["name"], arch))
+        seen = old["first_seen_at"] if old and old["available"] == p["available"] else now()
+        rows.append((host_id, p["name"], arch, p.get("current"), p["available"], p.get("source") or "",
+                     p.get("source_pkg") or "", p.get("channel") or "", list(p.get("services") or []),
+                     bool(p.get("is_security")), bool(p.get("is_kernel")), p.get("kind") or "bugfix",
+                     p.get("severity"), p.get("advisory"), seen))
     async with db.transaction() as conn:
         await conn.execute("DELETE FROM pending_updates WHERE host_id = %s", (host_id,))
-        if pending:
+        if rows:
             async with conn.cursor() as cur:
                 await cur.executemany(
                     """INSERT INTO pending_updates (host_id, name, arch, current, available, source,
                                                     source_pkg, channel, snap_services,
-                                                    is_security, is_kernel, kind, severity, advisory)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                    [(host_id, p["name"], p.get("arch") or "", p.get("current"), p["available"],
-                      p.get("source") or "", p.get("source_pkg") or "", p.get("channel") or "",
-                      list(p.get("services") or []), bool(p.get("is_security")),
-                      bool(p.get("is_kernel")), p.get("kind") or "bugfix", p.get("severity"),
-                      p.get("advisory")) for p in pending])
+                                                    is_security, is_kernel, kind, severity, advisory,
+                                                    first_seen_at)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", rows)
         await conn.execute(
             """UPDATE hosts SET pending_count = %s, security_count = %s, reboot_required = %s,
                                 last_scan_at = NOW(), last_seen = NOW(), last_error = NULL
