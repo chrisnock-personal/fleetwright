@@ -88,11 +88,17 @@ The server asks `/me` on every call, so the token's role is the boundary:
 viewer tokens can list, inspect, preview and follow, but `start_run` refuses
 them before anything is sent to a host. `preview_run` is a dry run through the
 API's preview endpoint and returns a short-lived `preview_id`. `start_run`
-accepts only that id, sends exactly what was previewed with an
+accepts only that id, sends the same request that was previewed with an
 `Idempotency-Key`, and repeats the original run instead of starting a second
-one if called again. Preview ids are bound to the token, expire after 15
-minutes, and are lost when the server restarts. `follow_run` reads the run's
-events until it ends, capped by `max_events` (logs are optional).
+one if called again. The id pins the request, not the result: without `pick`,
+a run also includes packages that became pending after the preview. Preview
+ids are bound to the token, expire after 15 minutes, and are lost when the
+server restarts. `follow_run` reads the run's events until it ends, capped by
+`max_events` (logs are optional).
+
+Host logs, package names and other text from `show_pending_updates` and
+`follow_run` come from managed hosts, and the assistant reads them as
+untrusted input. Give the assistant a viewer token unless it must start runs.
 
 ## Profiles and completion
 

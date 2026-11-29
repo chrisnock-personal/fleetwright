@@ -103,7 +103,8 @@ TOOLS = [
           read_only=True),
     _tool("preview_run", "Preview a run",
           "Dry run: what a run would do now, without changing a single host. Returns a short-lived preview_id; "
-          "start_run takes that id, so the run cannot differ from what was previewed. Viewer tokens can preview.",
+          "start_run takes that id and sends the same request. Without pick, packages that became pending after "
+          "the preview are included too; use pick to pin versions. Viewer tokens can preview.",
           {"type": "object", "additionalProperties": False, "required": ["target"], "properties": {
               "kind": {"type": "string", "default": "apply", "enum": RUN_KINDS},
               "target": TARGET_SCHEMA,
