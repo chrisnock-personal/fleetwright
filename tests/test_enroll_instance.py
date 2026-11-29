@@ -62,8 +62,8 @@ class FakeDB:
             return 1
         if "UPDATE hosts SET os_id" in sql:
             h = self._host(args[-1])
-            keys = ("os_id", "os_version", "os_pretty", "family", "kernel", "boot_id",
-                    "booted_at", "machine_id", "instance_id", "hostname")
+            keys = ("os_id", "os_version", "os_codename", "os_pretty", "family", "kernel",
+                    "boot_id", "booted_at", "machine_id", "instance_id", "hostname")
             for key, value in zip(keys, args):
                 if value is not None:
                     h[key] = value
