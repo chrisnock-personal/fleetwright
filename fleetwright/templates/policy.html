@@ -40,6 +40,7 @@
         <label class="checkbox"><input type="checkbox" name="kinds" value="{{ k }}" {{ 'checked' if k in (sel.kinds or []) }}>{{ KIND_LABELS[k] }}</label>
         {% endfor %}
       </div>
+      <span class="help">Snaps are only installed by FleetWright on hosts where “FleetWright manages snaps” is on; otherwise snapd refreshes them outside any window.</span>
       <div class="form-grid">
         <div class="field" data-show-if="what=kinds">
           <label for="min_severity">Lowest security severity</label>
