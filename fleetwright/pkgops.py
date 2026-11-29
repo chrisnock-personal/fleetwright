@@ -19,8 +19,10 @@ Operations
     reboot                 reboot in a few seconds, returning first
     auto_off               stop unattended-upgrades / dnf-automatic installing updates
 
-Supported: Ubuntu (apt) and Fedora (dnf5). Other apt/dnf distributions
-probably work but aren't tested.
+Supported: Ubuntu (apt) and Fedora (dnf5). Also tested in containers
+(tests/distro/run.sh): Debian 12 (apt), and RHEL 9 and 10 with Rocky and Alma
+(dnf4). On dnf4 the security data comes from `dnf updateinfo`; reboot detection
+needs dnf-utils (needs-restarting) and holds need the versionlock plugin.
 """
 
 from __future__ import annotations
@@ -324,22 +326,50 @@ def dnf_scan(log, refresh: bool) -> list[dict]:
     pending = parse_dnf_check_upgrade(out)
     try:
         _, adv = run(["dnf", "-q", "advisory", "list", "--updates", "--json"], quiet=True)
-        merge_dnf_advisories(pending, json.loads(adv or "[]"))
-    except (OpError, ValueError) as e:
-        if log:
-            log(f"advisory data unavailable: {str(e).splitlines()[0]}")
+        advisories = json.loads(adv or "[]")
+    except (OpError, ValueError):
+        # dnf4 (Rocky and Alma 9 and 10) has no `dnf advisory`; it has updateinfo.
+        try:
+            advisories = dnf4_advisories()
+        except OpError as e:
+            advisories = []
+            if log:
+                log(f"advisory data unavailable: {str(e).splitlines()[0]}")
+    merge_dnf_advisories(pending, advisories)
     installed = dnf_installed()
     for p in pending:
         p["current"] = installed.get(f"{p['name']}.{p['arch']}")
     return pending
 
 
+def dnf4_advisories() -> list[dict]:
+    """dnf4 `updateinfo list --updates` lines: 'ID  Important/Sec.  NEVRA' for security
+    updates, 'ID  bugfix  NEVRA' otherwise. Returns the dnf5 JSON shape."""
+    _, out = run(["dnf", "-q", "updateinfo", "list", "--updates"], quiet=True)
+    advisories = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        adv_id, kind_text, nevra = parts
+        if kind_text.lower().endswith("/sec."):
+            kind, severity = "security", kind_text.split("/", 1)[0].lower()
+        else:
+            kind, severity = kind_text.lower(), None
+        advisories.append({"name": adv_id, "nevra": nevra, "type": kind, "severity": severity})
+    return advisories
+
+
 def dnf_reboot_required() -> bool:
     try:
-        rc, _ = run(["dnf", "-q", "needs-restarting", "-r"], ok_codes=(0, 1), quiet=True)
-        return rc == 1
+        rc, out = run(["dnf", "-q", "needs-restarting", "-r"], ok_codes=(0, 1), quiet=True)
     except (OpError, FileNotFoundError):
         return False
+    # dnf-utils isn't installed on some Rocky and Alma minimal images. dnf then exits 1
+    # with "No such command", which must not read as "reboot required".
+    if "No such command" in out:
+        return False
+    return rc == 1
 
 
 def dnf_holds() -> list[str]:

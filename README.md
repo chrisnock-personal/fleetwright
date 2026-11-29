@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/chrisnock-personal/fleetwright/actions/workflows/ci.yml/badge.svg)](https://github.com/chrisnock-personal/fleetwright/actions/workflows/ci.yml)
 
-**FleetWright** keeps a fleet of Ubuntu and Fedora servers up to date. It
+**FleetWright** keeps a fleet of Ubuntu, Debian, Fedora and RHEL-family (Rocky, Alma) servers up to date. It
 reaches each host either through a small **agent** (a Python service that
 connects out to FleetWright) or **agentless over SSH** with a stored key, and
 runs the same update code either way. From one dashboard you can see what's
@@ -338,6 +338,19 @@ them with real apt and dnf, drives them with `fw`, and loads every page.
 `pip-audit` of `requirements.lock` (also weekly) and `gitleaks` over the whole history.
 
 Tested against Ubuntu 24.04 and Fedora 44 cloud images.
+
+`tests/distro/run.sh` (podman or docker, not in CI) runs the same `pkgops.py` read-only
+(`facts` and `scan`) inside Debian 12, Rocky 9 and 10, Alma 9 and 10, Red Hat UBI 9 and
+Fedora. All pass. Debian uses apt; the rest use dnf, and Rocky and Alma 9 and 10 are on
+dnf4 (`dnf advisory` does not exist there, so security data comes from `dnf updateinfo`).
+Limits:
+- UBI 9 and the Fedora image had no pending updates, so they check that the scan runs,
+  not the update logic. UBI also has no full BaseOS repos. Actual RHEL needs a subscription
+  and wasn't tested.
+- On Rocky and Alma, reboot detection needs `dnf-utils` (`needs-restarting`), and the
+  OS-hold list needs the `versionlock` plugin. Without them, reboot shows as not needed
+  and holds show as none.
+- Installing the agent (systemd, sudoers) was not tested on the RHEL family.
 
 ## Licence
 
