@@ -260,8 +260,19 @@ copy of `pkgops.py` and uses no sudo.
   first-use trust, paste `ssh-keyscan` output when adding a host (or on its
   page): every pasted `ssh-ed25519`/`ssh-rsa` key is then checked on every
   connection. *Forget host keys* clears both kinds after a deliberate rebuild.
-- **Secrets**: SSH private keys and notification secrets are encrypted
-  (Fernet, from `FLEETWRIGHT_SECRET_KEY`); agent tokens, enrolment tokens,
+- **Secrets**: SSH private keys, notification secrets and the HTTPS private key
+  are encrypted (Fernet, or a key-encrypted PEM for HTTPS, both from
+  `FLEETWRIGHT_SECRET_KEY`). New HTTPS keys are encrypted before they are
+  written; an older plaintext key (including a `key.pem.prev` left by an
+  upgrade) is encrypted on the next start, and a key from before a secret
+  change is re-encrypted from `FLEETWRIGHT_SECRET_KEY_PREVIOUS`. Backup copies
+  kept outside the app may still be plain. Because the password comes from
+  `FLEETWRIGHT_SECRET_KEY`, keep a copy of that secret with the volume backup
+  but store it separately from the volume: with both together, encryption
+  only protects against casual reading. Losing the secret loses the HTTPS
+  key, and a replacement certificate must be re-enrolled on every agent. If
+  none of the known keys opens it, HTTPS won't start and no new certificate is
+  made (agents trust this one). Agent tokens, enrolment tokens,
   API tokens and setup links are stored only as SHA-256 hashes; passwords use
   Argon2.
 - **Accounts**: no default password. The first admin needs the setup code
@@ -271,12 +282,19 @@ copy of `pkgops.py` and uses no sudo.
 - **API tokens** act with their person's role or a lower one, can expire and
   be revoked, and are rate-limited. The API accepts only tokens, never the
   session cookie, so other sites can't use a signed-in browser.
+- **Data at rest, what FleetWright does and what the disk must do.** FleetWright
+  encrypts the secrets listed above and the HTTPS key, and backups are
+  encrypted with age. It does **not** encrypt the database files (hosts, package
+  history, audit log) or the certificate's public half on the volumes. Put the
+  Docker volumes `fleetwright_pgdata` and `fleetwright_certs` (or what
+  `PGDATA_VOLUME` and `CERTS_VOLUME` name) on an encrypted disk: LUKS on the
+  host, or the cloud provider's encrypted volumes. Check the device under the
+  volume's storage path with `findmnt -no SOURCE <mount>` and then
+  `lsblk -s <device>`: a `crypt` device should sit above the disk. A volume on
+  an unencrypted disk is the gap this doesn't close.
 - Not yet: the Postgres connection inside the compose network is
-  unencrypted. The database and certificate volumes are not encrypted by
-  FleetWright; put them on an encrypted disk (see *Encrypted volumes*), and
-  the backups are encrypted with age. A database on another host can use
-  verified TLS through `FLEETWRIGHT_DB_SSLMODE` and `FLEETWRIGHT_DB_SSLROOTCERT`
-  (below).
+  unencrypted. A database on another host can use verified TLS through
+  `FLEETWRIGHT_DB_SSLMODE` and `FLEETWRIGHT_DB_SSLROOTCERT` (below).
 
 ## Configuration
 
