@@ -1,8 +1,9 @@
 """
 sshrun.py
 ~~~~~~~~~
-Running pkgops on an agentless host: connect with the stored key, pipe
-pkgops.py to ``sudo -n python3 -``, stream its output back.
+Running pkgops on an agentless host: connect with the stored key, run the
+root-owned pkgops copy installed on the host through sudo, stream its output back.
+The SSH user can only reach that one file, never python3 itself.
 
 Host keys: the first connection to a host pins the key it offers (trust on
 first use, like answering "yes" to ssh's prompt). Every later connection
@@ -17,17 +18,25 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
-from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 import asyncssh
 
-from . import config, db, security
+from . import config, db, pkgops, security
 from .pkgops import RESULT_PREFIX
 
-PKGOPS_SOURCE = (Path(__file__).parent / "pkgops.py").read_text()
+# Where agentless/install.sh puts the root-owned copy. Sudoers grants only this
+# path, so the SSH key can run pkgops' operations but not arbitrary Python.
+PKGOPS_PATH = "/opt/fleetwright-agentless/pkgops.py"
 
 LineSink = Callable[[str], Awaitable[None]]
+
+
+def pkgops_command(op: str, arg: Optional[dict], username: str) -> str:
+    """The command FleetWright asks the host to run, as one shell-safe line."""
+    parts = [PKGOPS_PATH, op] + ([json.dumps(arg)] if arg is not None else [])
+    line = " ".join(shlex.quote(p) for p in parts)
+    return line if username == "root" else "sudo -n " + line
 
 
 class HostKeyMismatch(Exception):
@@ -85,14 +94,9 @@ async def run_pkgops(host: dict, op: str, arg: Optional[dict], on_line: LineSink
     conn = conn or await connect(host)
     try:
         cred_user = (await _credential(host))["username"]
-        cmd = ["python3", "-", op] + ([json.dumps(arg)] if arg is not None else [])
-        line = " ".join(shlex.quote(c) for c in cmd)
-        if cred_user != "root":
-            line = "sudo -n " + line
+        line = pkgops_command(op, arg, cred_user)
         result: Optional[dict] = None
         async with conn.create_process(line, stderr=asyncssh.STDOUT) as proc:
-            proc.stdin.write(PKGOPS_SOURCE)
-            proc.stdin.write_eof()
             async for raw in proc.stdout:
                 text = raw.rstrip("\n")
                 if text.startswith(RESULT_PREFIX):
@@ -104,11 +108,15 @@ async def run_pkgops(host: dict, op: str, arg: Optional[dict], on_line: LineSink
                     await on_line(text)
             await proc.wait()
         if result is None:
-            hint = ""
+            hint = (" The host needs the agentless install command from Settings → SSH keys "
+                    "(docs/agentless.md).")
             if cred_user != "root":
-                hint = (" The SSH user needs passwordless sudo for python3 "
-                        "(see docs/agentless.md).")
+                hint += (f" The SSH user needs passwordless sudo for {PKGOPS_PATH}, not python3.")
             return {"ok": False, "error": f"No result from the host (exit {proc.exit_status}).{hint}"}
+        have = (result.get("facts") or {}).get("pkgops")
+        if result.get("ok") and have and have != pkgops.VERSION:
+            await on_line(f"note: this host has pkgops {have}, the server has {pkgops.VERSION}; "
+                          "rerun the agentless installer from Settings → SSH keys")
         return result
     finally:
         if own:

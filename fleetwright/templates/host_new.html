@@ -36,7 +36,7 @@
         <input class="input" id="tags" name="tags" value="{{ form.get('tags', '') }}" placeholder="pci, eu-west">
       </div>
     </div>
-    <p class="hint">The first connection pins each host's SSH key; a different key later is refused. The SSH user needs passwordless <code class="mono">sudo</code> (see the README).</p>
+    <p class="hint">The first connection pins each host's SSH key; a different key later is refused. The SSH user needs the root-owned pkgops copy and its narrow sudo rule, installed from <a href="/settings/keys">Settings → SSH keys</a>.</p>
     <div class="actions"><span></span><div class="end"><a class="btn" href="/hosts">Cancel</a><button class="btn primary" type="submit">Add and scan</button></div></div>
   </form>
 </main>
