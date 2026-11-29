@@ -192,7 +192,8 @@ async def host_action(request: Request, host_id: int):
 async def host_edit(request: Request, host_id: int):
     form = await form_data(request)
     changes = {"name": str(form.get("name", "")).strip(), "group_id": _int(form.get("group_id")),
-               "tags": split_words(form.get("tags")), "held": split_words(form.get("held"))}
+               "tags": split_words(form.get("tags")), "held": split_words(form.get("held")),
+               "manage_snaps": form.get("manage_snaps") == "1"}
     if not changes["name"]:
         del changes["name"]
     if "address" in form:

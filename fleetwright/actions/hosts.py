@@ -101,7 +101,7 @@ async def get_host(who: Principal, host_id: int) -> dict:
 
 @action("hosts.pending", "viewer")
 async def pending(who: Principal, host_id: int, kind: str = "all") -> dict:
-    """A host's pending updates (kind: all, security, kernel, held), most urgent first."""
+    """A host's pending updates (kind: all, security, kernel, snaps, held), most urgent first."""
     h = await _get(host_id)
     rows = await db.fetch("""SELECT * FROM pending_updates WHERE host_id = %s AND current IS NOT NULL
                               ORDER BY is_security DESC,
@@ -112,8 +112,11 @@ async def pending(who: Principal, host_id: int, kind: str = "all") -> dict:
         p.pop("host_id", None)
         p["held"] = any(fnmatch.fnmatchcase(p["name"], pat) for pat in held)
     counts = {"all": len(rows), "security": sum(p["is_security"] for p in rows),
-              "kernel": sum(p["is_kernel"] for p in rows), "held": sum(p["held"] for p in rows)}
+              "kernel": sum(p["is_kernel"] for p in rows),
+              "snaps": sum(p.get("source") == "snap" for p in rows),
+              "held": sum(p["held"] for p in rows)}
     shown = {"security": [p for p in rows if p["is_security"]], "kernel": [p for p in rows if p["is_kernel"]],
+             "snaps": [p for p in rows if p.get("source") == "snap"],
              "held": [p for p in rows if p["held"]]}.get(kind, rows)
     new = await db.fetchval("SELECT COUNT(*) FROM pending_updates WHERE host_id = %s AND current IS NULL", host_id)
     return {"updates": shown, "counts": counts, "new_packages": new}
@@ -125,7 +128,7 @@ async def history(who: Principal, host_id: int, *, since: Optional[datetime] = N
     """What FleetWright did to a host: package version changes and its recent tasks."""
     await _get(host_id)
     changes = await db.fetch(
-        """SELECT id, task_id, name, from_version, to_version, at FROM package_changes
+        """SELECT id, task_id, name, from_version, to_version, source, at FROM package_changes
             WHERE host_id = %s AND (%s::timestamptz IS NULL OR at >= %s) AND (%s::bigint IS NULL OR id < %s)
             ORDER BY id DESC LIMIT %s""", host_id, since, since, before_id, before_id, limit)
     tasks = await db.fetch("""SELECT t.id, t.op, t.status, t.detail, t.created_at, t.finished_at, t.run_id, r.title
@@ -201,9 +204,18 @@ _UNSET = object()
 
 @action("hosts.edit", "operator")
 async def edit(who: Principal, host_id: int, *, name=_UNSET, address=_UNSET, port=_UNSET, credential_id=_UNSET,
-               group_id=_UNSET, tags=_UNSET, held=_UNSET) -> dict:
-    """Change a host's name, group, tags, "never install" list, and (SSH hosts) address, port and key."""
+               group_id=_UNSET, tags=_UNSET, held=_UNSET, manage_snaps=_UNSET) -> dict:
+    """Change a host's name, group, tags, "never install" list, snap management, and
+    (SSH hosts) address, port and key."""
     h = await _get(host_id)
+    if manage_snaps is not _UNSET:
+        want = bool(manage_snaps)
+        if want != bool(h.get("manage_snaps")):
+            # The next scan applies or releases snapd's indefinite hold. A release is
+            # one-shot: an admin's own hold must not be undone by later scans.
+            await db.execute("UPDATE hosts SET manage_snaps = %s, snap_release_pending = %s WHERE id = %s",
+                             want, not want, host_id)
+            await fleet.queue_scan([host_id])
     if name is not _UNSET and name != h["name"]:
         if not NAME_RE.match(str(name)):
             raise invalid("Names use letters, digits, dots, dashes and underscores.")

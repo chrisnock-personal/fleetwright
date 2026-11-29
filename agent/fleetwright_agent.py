@@ -191,6 +191,7 @@ class Agent:
         self.ws = None
         self.busy = asyncio.Lock()
         self.scan_interval = 360 * 60
+        self.manage_snaps = False
         self.last_scan: float | None = None  # None: never scanned
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -226,7 +227,13 @@ class Agent:
             def work():
                 try:
                     if op == "scan":
-                        return pkgops.op_scan(logger)
+                        # The server also tells us its current setting: its own scheduled
+                        # scans must not re-hold snaps after an admin turns management off.
+                        if "manage_snaps" in args:
+                            self.manage_snaps = bool(args["manage_snaps"])
+                        return pkgops.op_scan(logger,
+                                              manage_snaps=bool(args.get("manage_snaps")),
+                                              release_snaps=bool(args.get("release_snaps")))
                     if op == "apply":
                         sel = args.get("selection") or {"mode": "all"}
                         if not isinstance(sel, dict):
@@ -273,10 +280,9 @@ class Agent:
                     self.last_scan = None
             await asyncio.sleep(30)
 
-    @staticmethod
-    def _quiet_scan() -> dict:
+    def _quiet_scan(self) -> dict:
         try:
-            return pkgops.op_scan(lambda _l: None)
+            return pkgops.op_scan(lambda _l: None, manage_snaps=self.manage_snaps)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": str(e)}
 
@@ -314,6 +320,7 @@ class Agent:
                 kind = msg.get("type")
                 if kind == "welcome":
                     self.scan_interval = int(msg.get("scan_interval_min", 360)) * 60
+                    self.manage_snaps = bool(msg.get("manage_snaps"))
                 elif kind == "task":
                     t = asyncio.create_task(self.run_op(msg.get("task_id"), str(msg.get("op")),
                                                         msg.get("args") or {}))

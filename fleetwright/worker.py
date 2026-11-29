@@ -70,7 +70,7 @@ def apply_detail(result: dict) -> str:
     n = len(result.get("changes") or [])
     if not result.get("planned"):
         return "Nothing to install"
-    return f"{n} package{'s' if n != 1 else ''} changed"
+    return f"{n} update{'s' if n != 1 else ''} changed"
 
 
 async def record_apply(task: dict, result: dict) -> None:
@@ -105,7 +105,9 @@ async def run_ssh_task(task: dict) -> None:
     ok, detail, result = False, None, None
     try:
         if task["op"] in ("scan", "auto_off"):
-            result = await sshrun.run_pkgops(host, task["op"], None, tlog.line)
+            # scan tasks carry manage_snaps / a one-shot release (see fleet.queue_scan).
+            args = task["args"] or None if task["op"] == "scan" else None
+            result = await sshrun.run_pkgops(host, task["op"], args, tlog.line)
             ok = bool(result.get("ok"))
             if ok:
                 await fleet.record_scan(host["id"], result)

@@ -19,9 +19,9 @@ from .schedule import next_run
 
 log = logging.getLogger("fleetwright.fleet")
 
-KINDS = ["security", "kernel", "bugfix", "enhancement"]
+KINDS = ["security", "kernel", "bugfix", "enhancement", "snaps"]
 KIND_LABELS = {"security": "Security", "kernel": "Kernel", "bugfix": "Bug fixes",
-               "enhancement": "Enhancements"}
+               "enhancement": "Enhancements", "snaps": "Snaps"}
 SEVERITIES = ["critical", "important", "moderate", "low"]
 REBOOT_CHOICES = {"never": "Never", "if_needed": "If needed", "always": "Always"}
 WINDOW_CLOSE = {"finish_started": "Finish hosts already started, start no new ones",
@@ -123,7 +123,7 @@ async def create_run(*, kind: str, title: str, actor: str, host_ids: list[int],
     selection = selection or {"mode": "all"}
     if batch_size <= 0 and batch_percent > 0:
         batch_size = max(1, math.ceil(len(host_ids) * batch_percent / 100))
-    hosts = await db.fetch("SELECT id, held FROM hosts WHERE id = ANY(%s) ORDER BY name", host_ids)
+    hosts = await db.fetch("SELECT id, held, manage_snaps FROM hosts WHERE id = ANY(%s) ORDER BY name", host_ids)
     async with db.transaction() as conn:
         cur = await conn.execute(
             """INSERT INTO runs (kind, title, created_by, policy_id, booking_id, selection, batch_size,
@@ -139,6 +139,9 @@ async def create_run(*, kind: str, title: str, actor: str, host_ids: list[int],
                 if sel.get("mode") == "packages":
                     sel["packages"] = (selection.get("packages") or {}).get(str(h["id"]), [])
                 sel["held"] = list(h["held"] or [])
+                # pkgops needs to know whether snapd's auto-refreshes are held on this
+                # host, so a snap refresh in this run doesn't race a snapd refresh.
+                sel["manage_snaps"] = bool(h["manage_snaps"])
                 args = {"selection": sel, "reboot": reboot}
             await conn.execute(
                 "INSERT INTO tasks (run_id, host_id, op, args, batch, status) VALUES (%s,%s,%s,%s,%s,%s)",
@@ -155,8 +158,11 @@ async def queue_scan(host_ids: Iterable[int]) -> int:
     """Queue a scan task for hosts that don't already have one waiting."""
     ids = list(host_ids)
     n = await db.execute(
-        """INSERT INTO tasks (host_id, op, status)
-           SELECT h.id, 'scan', 'queued' FROM hosts h
+        """INSERT INTO tasks (host_id, op, args, status)
+           SELECT h.id, 'scan',
+                  jsonb_build_object('manage_snaps', h.manage_snaps,
+                                     'release_snaps', h.snap_release_pending), 'queued'
+             FROM hosts h
             WHERE h.id = ANY(%s)
               AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.host_id = h.id AND t.op = 'scan'
                                 AND t.status IN ('queued', 'running'))""", ids)
@@ -346,11 +352,12 @@ async def record_scan(host_id: int, result: dict) -> None:
             async with conn.cursor() as cur:
                 await cur.executemany(
                     """INSERT INTO pending_updates (host_id, name, arch, current, available, source,
-                                                    source_pkg, is_security, is_kernel, kind, severity,
-                                                    advisory)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                                    source_pkg, channel, snap_services,
+                                                    is_security, is_kernel, kind, severity, advisory)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                     [(host_id, p["name"], p.get("arch") or "", p.get("current"), p["available"],
-                      p.get("source") or "", p.get("source_pkg") or "", bool(p.get("is_security")),
+                      p.get("source") or "", p.get("source_pkg") or "", p.get("channel") or "",
+                      list(p.get("services") or []), bool(p.get("is_security")),
                       bool(p.get("is_kernel")), p.get("kind") or "bugfix", p.get("severity"),
                       p.get("advisory")) for p in pending])
         await conn.execute(
@@ -365,6 +372,10 @@ async def record_scan(host_id: int, result: dict) -> None:
         if "os_holds" in result:
             await conn.execute("UPDATE hosts SET os_holds = %s WHERE id = %s",
                                (list(result["os_holds"] or []), host_id))
+        if "snapd" in result:
+            # A one-shot release has been honoured by this scan; don't unhold again.
+            await conn.execute("UPDATE hosts SET snapd = %s, snap_release_pending = FALSE WHERE id = %s",
+                               (J(result["snapd"]), host_id))
     # Ubuntu severities come from Canonical's feed. Do it after recording so a
     # slow feed never holds up the scan, the agent's session or a run's window.
     if any(p.get("is_security") and not p.get("severity") for p in pending):
@@ -385,9 +396,10 @@ async def record_changes(task_id: Optional[int], host_id: int, changes: list[dic
     async with db.transaction() as conn:
         async with conn.cursor() as cur:
             await cur.executemany(
-                "INSERT INTO package_changes (task_id, host_id, name, from_version, to_version) "
-                "VALUES (%s,%s,%s,%s,%s)",
-                [(task_id, host_id, c["name"], c.get("from"), c.get("to")) for c in changes])
+                "INSERT INTO package_changes (task_id, host_id, name, from_version, to_version, source) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                [(task_id, host_id, c["name"], c.get("from"), c.get("to"), c.get("source") or "")
+                 for c in changes])
 
 
 async def append_log(task_id: int, text: str) -> None:

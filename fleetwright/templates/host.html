@@ -62,7 +62,7 @@
         <div class="panel-head">
           <h2>Pending updates</h2>
           <div class="chips" role="group" aria-label="Show">
-            {% for key, text in [("all", "All"), ("security", "Security"), ("kernel", "Kernel"), ("held", "Held")] %}
+            {% for key, text in [("all", "All"), ("security", "Security"), ("kernel", "Kernel"), ("snaps", "Snaps"), ("held", "Held")] %}
             <a class="chip {{ 'on' if kind == key }}" href="?kind={{ key }}">{{ text }} <b>{{ counts[key] }}</b></a>
             {% endfor %}
           </div>
@@ -83,10 +83,12 @@
                 {% if p.is_security %}<span class="badge bad">Security</span>{% endif %}
                 {% if p.severity in ('critical', 'important') %}<span class="badge bad">{{ p.severity|capitalize }}</span>{% elif p.severity %}<span class="badge muted">{{ p.severity|capitalize }}</span>{% endif %}
                 {% if p.is_kernel %}<span class="badge info">Kernel</span>{% endif %}
+                {% if p.get('source') == 'snap' %}<span class="badge info">Snap</span>{% endif %}
                 {% if p.held %}<span class="badge muted">Held</span>{% endif %}
-                {% if not p.is_security and not p.is_kernel and not p.held %}<span class="badge muted">{{ 'Enhancement' if p.kind == 'enhancement' else 'Bug fix' }}</span>{% endif %}
+                {% if p.get('snap_services') %}<span class="badge muted" title="Refresh restarts {{ p.snap_services|join(', ') }}">{{ p.snap_services|length }} service{{ '' if p.snap_services|length == 1 else 's' }}</span>{% endif %}
+                {% if not p.is_security and not p.is_kernel and not p.held and p.get('source') != 'snap' %}<span class="badge muted">{{ 'Enhancement' if p.kind == 'enhancement' else 'Bug fix' }}</span>{% endif %}
               </div></td>
-              <td class="sub nowrap mono" style="font-size:12px">{{ p.advisory or p.source }}</td>
+              <td class="sub nowrap mono" style="font-size:12px">{{ p.advisory or p.source }}{% if p.get('source') == 'snap' and p.get('channel') %}<br>{{ p.get('current_channel') or 'installed' }} → {{ p.channel }}{% endif %}</td>
             </tr>
           {% endfor %}
           </tbody>
@@ -110,11 +112,12 @@
         <div class="panel-head"><h2>Package changes</h2><span class="hint">last {{ changes|length }}</span></div>
         {% if changes %}
         <div class="scroll"><table>
-          <thead><tr><th>When</th><th>Package</th><th>From → to</th></tr></thead>
+          <thead><tr><th>When</th><th>Package</th><th>From → to</th><th>Source</th></tr></thead>
           <tbody>
           {% for c in changes %}
             <tr><td class="sub nowrap">{{ c.at|when }}</td><td class="mono" style="font-size:13px">{{ c.name }}</td>
-              <td><span class="ver">{{ c.from_version or 'new' }} → <b>{{ c.to_version or 'removed' }}</b></span></td></tr>
+              <td><span class="ver">{{ c.from_version or 'new' }} → <b>{{ c.to_version or 'removed' }}</b></span></td>
+              <td class="sub mono">{{ c.get('source') or '—' }}</td></tr>
           {% endfor %}
           </tbody>
         </table></div>
@@ -132,6 +135,10 @@
           <div>Package manager<b>{{ h.pkg_family or '—' }}</b></div>
           <div>Automatic updates<b>{% if h.auto_updates is none %}{{ 'not reported (agent older than 0.2.0)' if h.mode == 'agent' and h.last_scan_at else '—' }}{% else %}{% for a in h.auto_updates %}{{ a.tool }}: {{ a.detail }}{{ '; ' if not loop.last }}{% else %}none{% endfor %}{% endif %}</b></div>
           <div>Held (never installed)<b class="mono">{{ h.held|join(', ') or '—' }}</b></div>
+          {% set snapinfo = h.get('snapd') or {} %}
+          <div>Snap refreshes<b class="mono">{% if snapinfo.get('present') %}{{ 'held by FleetWright' if snapinfo.get('managed') else (snapinfo.get('refresh', {}).get('timer') or 'snapd default') }}{% else %}{{ 'not installed' if h.last_scan_at else '—' }}{% endif %}</b></div>
+          {% if snapinfo.get('held') %}<div>Snaps held by snapd<b class="mono">{{ snapinfo.held|join(', ') }}</b></div>{% endif %}
+          {% if snapinfo.get('error') %}<div>Snapd note<b class="mono">{{ snapinfo.error }}</b></div>{% endif %}
           <div>Auto-install policies<b>{% for p in policies %}<a href="/schedules/policies/{{ p.id }}">{{ p.name }}</a>{{ '' if p.enabled else ' (off)' }}{{ ', ' if not loop.last }}{% else %}none{% endfor %}</b></div>
           {% if h.mode == 'ssh' %}<div>Pinned host key<b class="mono">{{ (h.ssh_host_key or 'not yet')[:40] }}{{ '…' if h.ssh_host_key }}</b></div>{% endif %}
           <div>Added<b>{{ h.created_at|when }}</b></div>
@@ -150,6 +157,8 @@
             <div class="field"><label for="group_id">Group</label><select id="group_id" name="group_id"><option value="">No group</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == h.group_id }}>{{ g.name }}</option>{% endfor %}</select></div>
             <div class="field"><label for="tags">Tags</label><input class="input" id="tags" name="tags" value="{{ h.tags|join(', ') }}"></div>
             <div class="field"><label for="held">Never install</label><input class="input mono" id="held" name="held" value="{{ h.held|join(', ') }}" placeholder="nginx, postgresql-*"><span class="help">Package names; * matches anything.</span></div>
+            <label class="check"><input type="checkbox" class="switch" name="manage_snaps" value="1" {{ 'checked' if h.get('manage_snaps') }}> FleetWright manages snaps</label>
+            <span class="help">Off (default): only report snaps; snapd refreshes them itself. On: hold snapd's auto-refreshes and install snaps in FleetWright runs, with their windows and limits.</span>
             <button type="submit" class="btn primary">Save</button>
           </form>
           {% if may('hosts.forget_key') or may('hosts.delete') %}

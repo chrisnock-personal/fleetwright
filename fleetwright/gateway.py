@@ -8,7 +8,7 @@ comes back.
 Messages, all JSON with a "type":
   agent → server   hello {facts, version} · inventory {result} · log {task_id, text}
                    result {task_id, result} · trust_ack {pin} · pong
-  server → agent   welcome {host_id, scan_interval_min} · task {task_id, op, args}
+  server → agent   welcome {host_id, scan_interval_min, manage_snaps} · task {task_id, op, args}
                    reboot {task_id} · trust {pem, pin} · ping
 """
 
@@ -354,7 +354,8 @@ async def agent_ws(ws: WebSocket):
         # The TLS handshake just succeeded with the certificate served now: whether the
         # agent trusted it by enrolment or by an earlier trust message, it can reach us.
         await record_pin(hid, server_pin())
-    await conn.send({"type": "welcome", "host_id": hid, "scan_interval_min": config.SCAN_INTERVAL_MIN})
+    await conn.send({"type": "welcome", "host_id": hid, "scan_interval_min": config.SCAN_INTERVAL_MIN,
+                     "manage_snaps": bool(host.get("manage_snaps"))})
     if config.TLS_ON:
         await conn.send({"type": "trust", "pem": tls.leaf_pem()})
     try:

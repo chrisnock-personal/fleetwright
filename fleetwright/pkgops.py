@@ -26,6 +26,7 @@ probably work but aren't tested.
 from __future__ import annotations
 
 import fnmatch
+import http.client
 import json
 import os
 import re
@@ -35,8 +36,10 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
+from typing import Any
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -50,6 +53,10 @@ KERNEL_PATTERNS = ("kernel", "kernel-core", "kernel-modules*", "kernel-uki-virt"
 # value that starts with "-" being read as an option.
 PKG_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]*$")
 PKG_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.~^:_-]*$")
+SNAPD_SOCKET = "/run/snapd.socket"
+# Snap names are lowercase letters, digits and dashes; an instance key (foo_bar) may follow.
+SNAP_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+SNAP_REVISION = re.compile(r"^[0-9]+$")
 APT_ENV = {"DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a",
            "APT_LISTCHANGES_FRONTEND": "none"}
 APT_OPTS = ["-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-confdef",
@@ -170,6 +177,188 @@ def facts() -> dict:
 
 def is_kernel(name: str) -> bool:
     return any(fnmatch.fnmatchcase(name, p) for p in KERNEL_PATTERNS)
+
+
+# ─── snapd ──────────────────────────────────────────────────────────────────
+# Snapd has a REST API on a Unix socket. Its JSON is read here rather than parsing
+# `snap refresh --list`, whose output is for people and changes between versions.
+# Only the CLI is used to change state (hold, unhold, refresh), so its progress
+# lines reach the run log and an explicit refresh still works while auto-refreshes
+# are held.
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path: str, timeout: float = 30):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = socket_path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.socket_path)
+        self.sock = sock
+
+
+def snapd_available() -> bool:
+    return os.path.exists(SNAPD_SOCKET)
+
+
+def snapd_request(method: str, path: str, body: dict | None = None,
+                  socket_path: str | None = None, timeout: float = 30) -> Any:
+    """One request to snapd's REST API; returns the JSON ``result``."""
+    conn = _UnixHTTPConnection(socket_path or SNAPD_SOCKET, timeout)
+    try:
+        payload = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json"} if payload is not None else {}
+        conn.request(method, path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        try:
+            data = json.loads(raw.decode() or "{}")
+        except ValueError as e:
+            raise OpError(f"snapd sent no readable answer for {path}") from e
+        if resp.status >= 400:
+            message = ((data.get("result") or {}).get("message") if isinstance(data.get("result"), dict)
+                       else data.get("result")) or data.get("status") or resp.reason
+            raise OpError(f"snapd {method} {path}: {message}")
+        return data.get("result") or {}
+    except OSError as e:
+        raise OpError(f"snapd didn't answer: {e}") from e
+    finally:
+        conn.close()
+
+
+def _hold_forever(hold) -> bool:
+    """snapd represents 'forever' as a time about 290 years away."""
+    if not hold:
+        return False
+    if str(hold).lower() in ("forever", "indefinite"):
+        return True
+    try:
+        return datetime.fromisoformat(str(hold).replace("Z", "+00:00")).year >= 2200
+    except ValueError:
+        return False
+
+
+def snap_cli(args: list[str], log=None) -> tuple[int, str]:
+    return run(["snap"] + args, log)
+
+
+def _snap_services(snap: dict) -> list[str]:
+    return [f"{snap['name']}.{app['name']}" for app in snap.get("apps") or []
+            if app.get("daemon") and app.get("name")]
+
+
+def _is_core_snap(snap: dict) -> bool:
+    return (snap.get("type") in ("os", "kernel") or snap.get("snap_type") in ("os", "kernel")
+            or bool(re.match(r"^core\d*$", snap.get("name") or "")))
+
+
+def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = False) -> dict:
+    """Installed snaps, the ones that can be refreshed, and snapd's refresh settings.
+
+    With manage_snaps, snapd's auto-refreshes are held indefinitely so only
+    FleetWright's explicit refreshes install snaps. release_snaps removes a hold
+    FleetWright set earlier (when management was turned off)."""
+    out: dict = {"present": False, "pending": [], "held": [], "refresh": {},
+                 "managed": bool(manage_snaps)}
+    if not snapd_available():
+        return out
+    out["present"] = True
+    try:
+        info = snapd_request("GET", "/v2/system-info")
+    except (OpError, ValueError) as e:
+        # Still list snaps: a missing settings endpoint must not hide what's installed.
+        out["error"] = f"snapd didn't report its settings: {str(e).splitlines()[0]}"
+        info = {}
+    refresh = dict(info.get("refresh") or {})
+    out["refresh"] = {k: refresh.get(k, "") for k in ("timer", "schedule", "hold", "last", "next")}
+    out["refresh"]["version"] = info.get("version") or ""
+
+    if manage_snaps and not _hold_forever(refresh.get("hold")):
+        try:
+            snap_cli(["refresh", "--hold"], log)
+            if log:
+                log("snap auto-refreshes held indefinitely (FleetWright installs them)")
+            out["refresh"]["hold"] = "forever"
+            out["managed_hold"] = True
+        except OpError as e:
+            out["error"] = f"couldn't hold snap refreshes: {str(e).splitlines()[0]}"
+    elif manage_snaps:
+        out["managed_hold"] = True
+    elif release_snaps:
+        try:
+            snap_cli(["refresh", "--unhold"], log)
+            if log:
+                log("snap auto-refreshes released (FleetWright no longer manages snaps)")
+            out["refresh"]["hold"] = ""
+            out["managed_hold"] = False
+        except OpError as e:
+            out["error"] = f"couldn't release the snap refresh hold: {str(e).splitlines()[0]}"
+
+    try:
+        installed = snapd_request("GET", "/v2/snaps") or []
+        updates = snapd_request("GET", "/v2/find?select=refresh") or []
+    except (OpError, ValueError) as e:
+        out["error"] = f"snapd didn't list snaps: {str(e).splitlines()[0]}"
+        return out
+    if not isinstance(installed, list):
+        installed = []
+    if not isinstance(updates, list):
+        updates = []
+
+    by_name = {s.get("name"): s for s in installed if isinstance(s, dict) and s.get("name")}
+    out["held"] = sorted(name for name, snap in by_name.items() if snap.get("hold"))
+    for up in updates:
+        if not isinstance(up, dict):
+            continue
+        name = up.get("name") or ""
+        cur = by_name.get(name)
+        if not cur:
+            continue
+        old, new = str(cur.get("revision") or ""), str(up.get("revision") or "")
+        if not old or not new or old == new:
+            continue
+        snap_type = cur.get("type") or ""
+        out["pending"].append({
+            "name": name, "arch": "", "current": old, "available": new, "source": "snap",
+            "channel": up.get("channel") or cur.get("tracking-channel") or "",
+            "current_channel": cur.get("tracking-channel") or cur.get("channel") or "",
+            "is_security": False, "is_kernel": _is_core_snap(cur),
+            "kind": "snaps", "severity": None, "advisory": None,
+            "services": _snap_services(cur), "snap_type": snap_type,
+        })
+    out["pending"].sort(key=lambda p: p["name"])
+    if out["pending"] and log:
+        n = len(out["pending"])
+        log(f"{n} snap{'s' if n != 1 else ''} can be refreshed")
+    return out
+
+
+def snap_revisions() -> dict[str, str]:
+    """Installed snap revisions, for the before/after diff of a refresh."""
+    if not snapd_available():
+        return {}
+    try:
+        installed = snapd_request("GET", "/v2/snaps") or []
+    except (OpError, ValueError):
+        return {}
+    return {s["name"]: str(s.get("revision") or "") for s in installed
+            if isinstance(s, dict) and s.get("name")}
+
+
+def snap_install(chosen: list[dict], log) -> None:
+    """Refresh each snap to the revision that was pending, one at a time, so the log
+    says which services it restarts and a failure names the snap."""
+    for p in chosen:
+        name, rev = p["name"], str(p["available"])
+        if not SNAP_NAME.match(name) or not SNAP_REVISION.match(rev):
+            raise OpError(f"refusing odd snap name or revision: {name} {rev}")
+        services = p.get("services") or []
+        if services:
+            log(f"  {name}: refresh will restart {', '.join(services)}")
+        snap_cli(["refresh", name, f"--revision={rev}"], log)
+        if services:
+            log(f"  {name}: services restarted: {', '.join(services)}")
 
 
 # ─── apt ────────────────────────────────────────────────────────────────────
@@ -485,6 +674,15 @@ def op_auto_off(log=_print_log) -> dict:
     else:
         for a in found:
             run(["systemctl", "disable", "--now", a["unit"]], log)
+    if snapd_available():
+        # An indefinite snap hold means FleetWright (not snapd) is installing snaps.
+        try:
+            info = snapd_request("GET", "/v2/system-info")
+            if _hold_forever((info.get("refresh") or {}).get("hold")):
+                snap_cli(["refresh", "--unhold"], log)
+                log("released snap auto-refresh hold")
+        except (OpError, ValueError) as e:
+            log(f"couldn't release snap refreshes: {str(e).splitlines()[0]}")
     return op_scan(log, refresh=False)
 
 
@@ -528,15 +726,21 @@ def select(pending: list[dict], selection: dict, held=()) -> tuple[list[dict], l
             sev = SEVERITY_ORDER.get(p.get("severity") or "", 0)
             # No severity (all of Ubuntu, some Fedora advisories): counts as meeting any minimum.
             sev_ok = sev == 0 or sev >= min_sev
+            is_snap = p.get("source") == "snap"
             take = ((("security" in kinds) and p["is_security"] and sev_ok)
                     or (("kernel" in kinds) and p["is_kernel"])
-                    or (("bugfix" in kinds) and p["kind"] == "bugfix" and not p["is_security"])
+                    or (("bugfix" in kinds) and p["kind"] == "bugfix" and not p["is_security"]
+                        and not is_snap)
                     or (("enhancement" in kinds) and p["kind"] == "enhancement")
+                    or (("snaps" in kinds) and is_snap)
                     or _matches(p["name"], include))
             if take:
                 chosen.append(p)
     for p in chosen:
-        if not PKG_NAME.match(p["name"]) or not PKG_VERSION.match(p["available"]):
+        if p.get("source") == "snap":
+            if not SNAP_NAME.match(p["name"]) or not SNAP_REVISION.match(str(p["available"])):
+                raise OpError(f"refusing odd snap name or revision: {p['name']} {p['available']}")
+        elif not PKG_NAME.match(p["name"]) or not PKG_VERSION.match(p["available"]):
             raise OpError(f"refusing odd package name or version: {p['name']} {p['available']}")
     return chosen, skipped
 
@@ -548,12 +752,16 @@ def _summary(pending: list[dict]) -> dict:
             "security_count": sum(1 for p in pending if p["is_security"] and p["current"] is not None)}
 
 
-def op_scan(log=_print_log, refresh: bool = True) -> dict:
+def op_scan(log=_print_log, refresh: bool = True, manage_snaps: bool = False,
+            release_snaps: bool = False) -> dict:
     fam = family()
     log(f"▸ scan ({fam})")
     pending = apt_scan(log, refresh) if fam == "apt" else dnf_scan(log, refresh)
     reboot = apt_reboot_required() if fam == "apt" else dnf_reboot_required()
     holds = apt_holds() if fam == "apt" else dnf_holds()
+    snap = snap_scan(log, manage_snaps=manage_snaps, release_snaps=release_snaps)
+    pending += snap["pending"]
+    reboot = reboot or any(p.get("is_kernel") for p in snap["pending"])
     s = _summary(pending)
     log(f"{s['pending_count']} updates pending, {s['security_count']} security"
         + (" · reboot required" if reboot else ""))
@@ -562,37 +770,52 @@ def op_scan(log=_print_log, refresh: bool = True) -> dict:
         if a["installs"]:
             log(f"note: {a['tool']} {a['detail']}, outside FleetWright")
     return {"ok": True, "facts": facts(), "pending": pending, "reboot_required": reboot,
-            "os_holds": holds, "auto_updates": autos, **s}
+            "os_holds": holds, "auto_updates": autos, "snapd": snap, **s}
 
 
 def op_apply(selection: dict, log=_print_log) -> dict:
     fam = family()
-    before_scan = op_scan(log, refresh=True)
+    manage = bool(selection.get("manage_snaps"))
+    before_scan = op_scan(log, refresh=True, manage_snaps=manage)
     chosen, skipped = select(before_scan["pending"], selection, selection.get("held") or [])
+    skip_out = [{"name": s["name"], "why": s["why"]} for s in skipped]
     for s in skipped:
         log(f"skip {s['name']}: {s['why']}")
     if not chosen:
         log("▸ nothing to install")
-        return dict(before_scan, changes=[], skipped=[{"name": s["name"], "why": s["why"]} for s in skipped],
-                    planned=0)
-    log(f"▸ plan: {len(chosen)} packages")
+        return dict(before_scan, changes=[], skipped=skip_out, planned=0)
+    snaps = [p for p in chosen if p.get("source") == "snap"]
+    pkgs = [p for p in chosen if p.get("source") != "snap"]
+    log(f"▸ plan: {len(chosen)} update{'s' if len(chosen) != 1 else ''}")
     for p in chosen:
         log(f"  {p['name']:<28} {p['current']} → {p['available']}")
-    before = apt_installed() if fam == "apt" else dnf_installed()
+    before_snap = snap_revisions() if snaps else {}
+    before = (apt_installed() if fam == "apt" else dnf_installed()) if pkgs else {}
     log("▸ apply")
-    if fam == "apt":
-        apt_install(chosen, log)
-    else:
-        dnf_install(chosen, log)
-    after = apt_installed() if fam == "apt" else dnf_installed()
-    changes = [{"name": k, "from": before.get(k), "to": v} for k, v in sorted(after.items())
-               if before.get(k) != v]
-    changes += [{"name": k, "from": v, "to": None} for k, v in sorted(before.items()) if k not in after]
+    if pkgs:
+        if fam == "apt":
+            apt_install(pkgs, log)
+        else:
+            dnf_install(pkgs, log)
+    if snaps:
+        snap_install(snaps, log)
+    after = (apt_installed() if fam == "apt" else dnf_installed()) if pkgs else {}
+    after_snap = snap_revisions() if snaps else {}
+    changes = [{"name": k, "from": before.get(k), "to": v, "source": fam}
+               for k, v in sorted(after.items()) if before.get(k) != v]
+    changes += [{"name": k, "from": v, "to": None, "source": fam}
+                for k, v in sorted(before.items()) if k not in after]
+    changes += [{"name": p["name"], "from": before_snap.get(p["name"]),
+                 "to": after_snap.get(p["name"]), "source": "snap"} for p in snaps
+                if after_snap.get(p["name"]) and after_snap.get(p["name"]) != before_snap.get(p["name"])]
     log("▸ verify")
-    after_scan = op_scan(log, refresh=False)
-    log(f"✓ {len(changes)} packages changed")
-    return dict(after_scan, changes=changes, planned=len(chosen),
-                skipped=[{"name": s["name"], "why": s["why"]} for s in skipped])
+    after_scan = op_scan(log, refresh=False, manage_snaps=manage)
+    if any(_is_core_snap(p) for p in snaps):
+        # A core/kernel snap refresh restarts the system; service snaps only restart
+        # their own services, which snap_install has already named in the log.
+        after_scan["reboot_required"] = True
+    log(f"✓ {len(changes)} changed")
+    return dict(after_scan, changes=changes, planned=len(chosen), skipped=skip_out)
 
 
 def op_reboot(log=_print_log) -> dict:
@@ -615,7 +838,11 @@ def main(argv: list[str]) -> int:
         if op == "facts":
             result = {"ok": True, "facts": facts()}
         elif op == "scan":
-            result = op_scan()
+            arg = json.loads(argv[1]) if len(argv) > 1 and argv[1] else {}
+            if not isinstance(arg, dict):
+                raise OpError("bad scan arguments")
+            result = op_scan(manage_snaps=bool(arg.get("manage_snaps")),
+                             release_snaps=bool(arg.get("release_snaps")))
         elif op == "apply":
             result = op_apply(json.loads(argv[1]) if len(argv) > 1 else {"mode": "all"})
         elif op == "reboot":
