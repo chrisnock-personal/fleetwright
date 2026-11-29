@@ -249,6 +249,13 @@ the exact versions resolved from them inside the image's base and checked with
 `pip-audit -r requirements.lock --no-deps --disable-pip`. Its header says how to
 refresh it. The agent and `fw` need nothing from PyPI.
 
+The Postgres schema is versioned SQL in `fleetwright/migrations/`, applied by
+[yoyo-migrations](https://ollycope.com/software/yoyo/latest/) when the web or
+worker starts, under the advisory lock the old `schema.sql` path used. Fresh
+installs and upgrades use the same migrations; the initial one is safe to
+replay on databases made by earlier versions. Never edit an applied migration:
+add a new numbered file. See [docs/migrations.md](docs/migrations.md).
+
 `tests/integration/run.sh` (Docker or podman, in a scratch copy) builds and starts
 the whole stack, runs the API smoke test against SSH hosts, installs the agent into
 Ubuntu 24.04 and Fedora 44 systemd containers with the real install command, scans
