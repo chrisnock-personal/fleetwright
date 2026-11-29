@@ -14,7 +14,7 @@ DEFAULT_TITLES = {"reboot": "Reboot", "scan": "Scan", "auto_off": fleet.AUTO_OFF
 
 
 def check_selection(selection: Optional[dict]) -> dict:
-    """A selection in the form runs, policies and bookings store (see schema.sql)."""
+    """A selection in the form runs, policies and bookings store (see the initial migration)."""
     sel = dict(selection or {"mode": "all"})
     mode = sel.get("mode", "all")
     if mode not in ("all", "kinds", "packages"):
