@@ -54,6 +54,7 @@ KERNEL_PATTERNS = ("kernel", "kernel-core", "kernel-modules*", "kernel-uki-virt"
 PKG_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]*$")
 PKG_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.~^:_-]*$")
 SNAPD_SOCKET = "/run/snapd.socket"
+SNAP_HOLD_MARKER = "/var/lib/fleetwright/snap-hold"
 # Snap names are lowercase letters, digits and dashes; an instance key (foo_bar) may follow.
 SNAP_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 SNAP_REVISION = re.compile(r"^[0-9]+$")
@@ -248,9 +249,37 @@ def _snap_services(snap: dict) -> list[str]:
             if app.get("daemon") and app.get("name")]
 
 
-def _is_core_snap(snap: dict) -> bool:
-    return (snap.get("type") in ("os", "kernel") or snap.get("snap_type") in ("os", "kernel")
-            or bool(re.match(r"^core\d*$", snap.get("name") or "")))
+def _is_kernel_snap(snap: dict) -> bool:
+    """Only a snap of type kernel replaces the kernel and needs a reboot.
+
+    core22/core24 are base snaps: refreshing them never reboots the host."""
+    return (snap.get("type") or snap.get("snap_type")) == "kernel"
+
+
+def _hold_marked() -> bool:
+    """True only when FleetWright wrote the marker for its own snap hold."""
+    return os.path.exists(SNAP_HOLD_MARKER)
+
+
+def _mark_hold() -> None:
+    try:
+        os.makedirs(os.path.dirname(SNAP_HOLD_MARKER), exist_ok=True)
+        with open(SNAP_HOLD_MARKER, "w") as f:
+            f.write("FleetWright put snap refreshes on hold here.\n")
+    except OSError as e:
+        raise OpError(f"couldn't record the snap hold: {e}") from e
+
+
+def _release_held_snaps(log=None) -> bool:
+    """Release a hold FleetWright set, keeping an admin's own hold untouched."""
+    if not _hold_marked():
+        return False
+    snap_cli(["refresh", "--unhold"], log)
+    try:
+        os.remove(SNAP_HOLD_MARKER)
+    except FileNotFoundError:
+        pass
+    return True
 
 
 def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = False) -> dict:
@@ -260,6 +289,7 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
     FleetWright's explicit refreshes install snaps. release_snaps removes a hold
     FleetWright set earlier (when management was turned off)."""
     out: dict = {"present": False, "pending": [], "held": [], "refresh": {},
+                 "release": {"requested": bool(release_snaps), "released": False},
                  "managed": bool(manage_snaps)}
     if not snapd_available():
         return out
@@ -281,17 +311,21 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
                 log("snap auto-refreshes held indefinitely (FleetWright installs them)")
             out["refresh"]["hold"] = "forever"
             out["managed_hold"] = True
+            _mark_hold()
         except OpError as e:
             out["error"] = f"couldn't hold snap refreshes: {str(e).splitlines()[0]}"
     elif manage_snaps:
-        out["managed_hold"] = True
+        out["managed_hold"] = _hold_marked() or _hold_forever(refresh.get("hold"))
     elif release_snaps:
         try:
-            snap_cli(["refresh", "--unhold"], log)
-            if log:
-                log("snap auto-refreshes released (FleetWright no longer manages snaps)")
-            out["refresh"]["hold"] = ""
-            out["managed_hold"] = False
+            if _release_held_snaps(log):
+                if log:
+                    log("snap auto-refreshes released (FleetWright no longer manages snaps)")
+                out["refresh"]["hold"] = ""
+                out["managed_hold"] = False
+                out["release"]["released"] = True
+            elif log:
+                log("no FleetWright snap hold to release (an admin's hold is left alone)")
         except OpError as e:
             out["error"] = f"couldn't release the snap refresh hold: {str(e).splitlines()[0]}"
 
@@ -323,7 +357,7 @@ def snap_scan(log=_print_log, manage_snaps: bool = False, release_snaps: bool = 
             "name": name, "arch": "", "current": old, "available": new, "source": "snap",
             "channel": up.get("channel") or cur.get("tracking-channel") or "",
             "current_channel": cur.get("tracking-channel") or cur.get("channel") or "",
-            "is_security": False, "is_kernel": _is_core_snap(cur),
+            "is_security": False, "is_kernel": _is_kernel_snap(cur),
             "kind": "snaps", "severity": None, "advisory": None,
             "services": _snap_services(cur), "snap_type": snap_type,
         })
@@ -675,13 +709,11 @@ def op_auto_off(log=_print_log) -> dict:
         for a in found:
             run(["systemctl", "disable", "--now", a["unit"]], log)
     if snapd_available():
-        # An indefinite snap hold means FleetWright (not snapd) is installing snaps.
+        # Only release the hold marked as FleetWright's; an admin's own hold stays.
         try:
-            info = snapd_request("GET", "/v2/system-info")
-            if _hold_forever((info.get("refresh") or {}).get("hold")):
-                snap_cli(["refresh", "--unhold"], log)
+            if _release_held_snaps(log):
                 log("released snap auto-refresh hold")
-        except (OpError, ValueError) as e:
+        except OpError as e:
             log(f"couldn't release snap refreshes: {str(e).splitlines()[0]}")
     return op_scan(log, refresh=False)
 
@@ -713,6 +745,9 @@ def select(pending: list[dict], selection: dict, held=()) -> tuple[list[dict], l
             skipped.append(dict(p, why="excluded or held"))
             continue
         if mode == "all":
+            if p.get("source") == "snap" and not selection.get("manage_snaps", True):
+                skipped.append(dict(p, why="snap management is off"))
+                continue
             chosen.append(p)
         elif mode == "packages":
             want = pinned.get((p["name"], p["arch"]), pinned.get((p["name"], "")))
@@ -761,7 +796,6 @@ def op_scan(log=_print_log, refresh: bool = True, manage_snaps: bool = False,
     holds = apt_holds() if fam == "apt" else dnf_holds()
     snap = snap_scan(log, manage_snaps=manage_snaps, release_snaps=release_snaps)
     pending += snap["pending"]
-    reboot = reboot or any(p.get("is_kernel") for p in snap["pending"])
     s = _summary(pending)
     log(f"{s['pending_count']} updates pending, {s['security_count']} security"
         + (" · reboot required" if reboot else ""))
@@ -810,9 +844,10 @@ def op_apply(selection: dict, log=_print_log) -> dict:
                 if after_snap.get(p["name"]) and after_snap.get(p["name"]) != before_snap.get(p["name"])]
     log("▸ verify")
     after_scan = op_scan(log, refresh=False, manage_snaps=manage)
-    if any(_is_core_snap(p) for p in snaps):
-        # A core/kernel snap refresh restarts the system; service snaps only restart
-        # their own services, which snap_install has already named in the log.
+    if any(p.get("is_kernel") and after_snap.get(p["name"]) != before_snap.get(p["name"])
+           and after_snap.get(p["name"]) for p in snaps):
+        # Only a kernel snap replaces the kernel; core/base snaps and services do
+        # not reboot the host. A pending refresh alone never sets this flag.
         after_scan["reboot_required"] = True
     log(f"✓ {len(changes)} changed")
     return dict(after_scan, changes=changes, planned=len(chosen), skipped=skip_out)
