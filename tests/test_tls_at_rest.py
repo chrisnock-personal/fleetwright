@@ -1,5 +1,6 @@
 """The HTTPS private key is encrypted at rest with FLEETWRIGHT_SECRET_KEY (issue #34)."""
 
+import asyncio
 import ssl
 from datetime import datetime, timedelta, timezone
 
@@ -9,7 +10,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from fleetwright import config, tls
+from fleetwright import config, security, serve, tls
 
 OLD_KEY = "old-secret-key-0123456789abcdef"
 NEW_KEY = "new-secret-key-0123456789abcdef"
@@ -90,6 +91,39 @@ def test_key_none_of_the_secrets_opens_is_refused_not_replaced(tls_dir, monkeypa
     with pytest.raises(tls.UndecryptableKey, match="FLEETWRIGHT_SECRET_KEY_PREVIOUS"):
         tls.ensure()
     assert tls.cert_path().read_bytes() == before  # no new self-signed certificate
+
+
+def test_a_plaintext_backup_key_from_an_upgrade_is_encrypted(tls_dir):
+    cert_pem, key_pem = _pair()
+    tls.generate_self_signed()
+    (tls_dir / f"{tls.CERT}.prev").write_text(cert_pem)
+    (tls_dir / f"{tls.KEY}.prev").write_text(key_pem)
+    password = tls.ensure()
+    backup = tls_dir / f"{tls.KEY}.prev"
+    assert "ENCRYPTED PRIVATE KEY" in backup.read_text()
+    assert "BEGIN PRIVATE KEY" not in backup.read_text()
+    ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(
+        tls_dir / f"{tls.CERT}.prev", backup, password=password)
+
+
+def test_an_unopenable_backup_pair_is_dropped(tls_dir):
+    tls.generate_self_signed()
+    (tls_dir / f"{tls.CERT}.prev").write_text("not a certificate")
+    (tls_dir / f"{tls.KEY}.prev").write_text("not a key")
+    assert tls.ensure() == tls.key_password(OLD_KEY)
+    assert not (tls_dir / f"{tls.KEY}.prev").exists()
+    assert not (tls_dir / f"{tls.CERT}.prev").exists()
+
+
+def test_an_undecryptable_key_exits_with_a_clear_message(tls_dir, monkeypatch):
+    tls.generate_self_signed()
+    cert = tls.cert_path().read_bytes()
+    monkeypatch.setattr(config, "TLS_ON", True)
+    monkeypatch.setattr(security, "secret_key_problem", lambda: None)
+    monkeypatch.setattr(config, "SECRET_KEY", NEW_KEY)
+    with pytest.raises(SystemExit, match="HTTPS cannot start.*re-enrolled on every agent"):
+        asyncio.run(serve.main())
+    assert tls.cert_path().read_bytes() == cert
 
 
 def test_uploaded_key_is_stored_encrypted_and_no_plaintext_is_written(tls_dir):

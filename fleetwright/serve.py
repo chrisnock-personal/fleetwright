@@ -48,7 +48,10 @@ async def main() -> None:
     problem = security.secret_key_problem()
     if problem:
         raise SystemExit(problem)  # the HTTPS key is encrypted with this secret
-    password = tls.ensure()
+    try:
+        password = tls.ensure()
+    except tls.UndecryptableKey as e:
+        raise SystemExit(f"HTTPS cannot start: {e}") from None
     info = tls.current()
     log.info("HTTPS certificate: %s, SHA-256 %s%s", ", ".join(info.names), info.sha256,
              " (self-signed)" if info.self_signed else "")

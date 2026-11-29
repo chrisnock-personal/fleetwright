@@ -153,14 +153,29 @@ def unlock_key(path: Path) -> str:
         raise UndecryptableKey(
             "the HTTPS private key can't be opened with FLEETWRIGHT_SECRET_KEY. Put the key it was "
             "encrypted with in FLEETWRIGHT_SECRET_KEY_PREVIOUS and restart, or upload a certificate "
-            "and key under Settings → HTTPS") from e
+            "and key under Settings → HTTPS. Back up FLEETWRIGHT_SECRET_KEY with the TLS volume: "
+            "a replacement certificate must be re-enrolled on every agent") from e
     _write_key(path, key, current)
     return current
+
+
+def _secure_backup_key() -> None:
+    """Encrypt a plaintext/old-secret backup left by an upgrade, or drop an
+    unopenable pair so a bad rollback can't stop start-up."""
+    prev_key = tls_dir() / f"{KEY}.prev"
+    if not prev_key.exists():
+        return
+    try:
+        unlock_key(prev_key)
+    except UndecryptableKey:
+        prev_key.unlink(missing_ok=True)
+        (tls_dir() / f"{CERT}.prev").unlink(missing_ok=True)
 
 
 def ensure() -> str:
     """Make sure a loadable certificate is there: roll back a bad upload, or generate one.
     Returns the password the key file is encrypted with (pass it to the server)."""
+    _secure_backup_key()
     if cert_path().exists() and key_path().exists():
         password = unlock_key(key_path())
         try:
