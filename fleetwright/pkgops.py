@@ -41,7 +41,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
