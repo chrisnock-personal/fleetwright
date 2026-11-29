@@ -200,6 +200,9 @@ marker = {str(marker)!r}
 directory = {str(directory)!r}
 behaviour = {behaviour!r}
 
+with open(os.path.join(directory, "starts"), "a") as f:
+    f.write("start\\n")
+
 if behaviour in ("connect", "connect_exit", "after_restore"):
     if behaviour == "after_restore":
         with open(os.path.join(directory, "fleetwright_agent.py")) as f:
@@ -287,17 +290,22 @@ def test_wrapper_does_not_restore_when_the_agent_connects(tmp_path):
         _stop(proc)
 
 
-def test_wrapper_restores_after_an_agent_that_keeps_exiting(tmp_path):
+def test_wrapper_keeps_newest_agent_after_repeated_update_restarts(tmp_path):
+    # Each update ends with the agent's planned exit(0) after it connected.
+    # Three of those used to trip MAX_EXITS and silently restore .prev.
     _install_files(tmp_path, "new")
     for name in agent.BUNDLE_FILES:
         (tmp_path / (name + ".prev")).write_text(f"# old {name}\n")
     marker = tmp_path / "run" / "connected"
     fake = tmp_path / "fake-python"
     _fake_agent(fake, marker, tmp_path, "connect_exit")
-    proc = _run_wrapper(_wrapper_env(tmp_path, marker, fake))
+    proc = _run_wrapper(_wrapper_env(tmp_path, marker, fake, max_exits="3"))
     try:
-        assert _wait_for(lambda: (tmp_path / "fleetwright_agent.py").read_text()
-                         == "# old fleetwright_agent.py\n")
+        starts = tmp_path / "starts"
+        assert _wait_for(lambda: starts.exists()
+                         and len(starts.read_text().splitlines()) >= 4, timeout=10)
+        for name in agent.BUNDLE_FILES:
+            assert (tmp_path / name).read_text() == f"# new {name}\n"
     finally:
         _stop(proc)
 

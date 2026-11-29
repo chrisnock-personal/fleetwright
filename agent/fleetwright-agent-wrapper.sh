@@ -103,19 +103,22 @@ while :; do
     done
 
     if [ "$connected" -eq 1 ]; then
-        # A connected agent normally runs for days; don't poll it.
+        # A start that connected is a good one. The agent may then exit on
+        # purpose after an update (os._exit(0)) or be restarted by systemd;
+        # neither may count towards undoing that good update.
+        exits=0
         wait "$child" 2>/dev/null || :
     else
         echo "FleetWright agent didn't connect in ${TIMEOUT}s; rolling back" >&2
         kill -TERM "$child" 2>/dev/null || :
         wait "$child" 2>/dev/null || :
+        exits=$((exits + 1))
     fi
     child=""
-    exits=$((exits + 1))
 
-    # No connection at all is already a failed update. An agent that connects
-    # and then dies is allowed a few restarts (a transient crash needn't undo
-    # a good update) before it counts as a bad one.
+    # Only starts that never connected are failed starts. A single one is
+    # enough to roll a bad update back; the connected case above keeps the
+    # counter at zero no matter how many updates or restarts happen.
     if [ "$connected" -eq 0 ] || [ "$exits" -ge "$MAX_EXITS" ]; then
         if restore_prev; then
             echo "FleetWright agent rolled back; restarting the previous version" >&2
