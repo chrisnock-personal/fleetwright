@@ -327,6 +327,12 @@ async def host_forget_key(host_id: int, who: Principal = Who):
     return ok(await hosts.forget_key(who, host_id))
 
 
+@api.post("/hosts/{host_id}/allow-reenrol", tags=["hosts"])
+@uses("hosts.allow_reenrol")
+async def host_allow_reenrol(host_id: int, who: Principal = Who):
+    return ok(await hosts.allow_reenrol(who, host_id))
+
+
 class HostIds(Body):
     host_ids: list[int]
 

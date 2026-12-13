@@ -218,6 +218,16 @@ async def host_forget_key(request: Request, host_id: int):
     return redirect(f"/hosts/{host_id}")
 
 
+@router.post("/hosts/{host_id}/allow-reenrol")
+async def host_allow_reenrol(request: Request, host_id: int):
+    await form_data(request)
+    _, bounce = await attempt(request, host_actions.allow_reenrol(who(request), host_id), f"/hosts/{host_id}")
+    if not bounce:
+        flash(request, "The next install command run for this host takes it over; its current agent "
+                       "can no longer connect.", "info")
+    return bounce or redirect(f"/hosts/{host_id}")
+
+
 @router.post("/hosts/{host_id}/known-hosts")
 async def host_known_hosts(request: Request, host_id: int):
     """Replace the host keys recorded for one SSH host; an empty textarea clears them."""

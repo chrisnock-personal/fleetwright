@@ -75,7 +75,11 @@ otherwise.
   every `FLEETWRIGHT_SCAN_INTERVAL_MIN` (with jitter) and run only the
   operations pkgops offers, never arbitrary commands. Each keeps its own uuid
   in `/etc/fleetwright-agent/instance-id`, so containers from one image that
-  share a machine id, hostname and boot id enrol as separate hosts.
+  share a machine id, hostname and boot id enrol as separate hosts. An
+  enrolment token can't take over an existing host: a reinstall keeps its host
+  only by sending the agent token it already holds (from
+  `/etc/fleetwright-agent`), or after an admin uses *Allow re-enrolment* on the
+  host's page. Otherwise it is enrolled as a new host.
 - **Selections**: everything; chosen kinds (security with a minimum
   severity, kernel, bug fixes, enhancements) plus include/exclude patterns;
   or specific packages pinned to the version seen when they were picked.

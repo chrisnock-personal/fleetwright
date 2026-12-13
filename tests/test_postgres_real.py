@@ -77,3 +77,48 @@ def test_unowned_hold_is_persisted_and_notified_once_against_real_postgres(pg):
         assert await db.fetchval("SELECT COUNT(*) FROM notify_outbox") == 1
 
     pg.run_until_complete(check())
+
+
+def test_an_enrolment_token_cannot_take_over_a_host_against_real_postgres(pg, monkeypatch):
+    """#79: re-keying an existing agent host needs its own agent token or an admin."""
+    from types import SimpleNamespace
+
+    from fleetwright import gateway, security
+    from fleetwright.actions import hosts
+    from fleetwright.actions.core import Principal
+
+    monkeypatch.setattr(gateway, "server_pin", lambda: "")
+    enrol_token = "a-shared-enrolment-token"
+    facts = {"hostname": "web", "machine_id": "m-1", "boot_id": "b-1", "instance_id": "i-1"}
+
+    async def enroll(body):
+        class Request:
+            client = SimpleNamespace(host="192.0.2.10")
+
+            async def json(self):
+                return dict(body, token=enrol_token)
+
+        return await gateway.enroll(Request())
+
+    async def check():
+        await db.execute("""INSERT INTO enroll_tokens (token_hash, label, expires_at, created_by)
+                            VALUES (%s, 'shared', NOW() + INTERVAL '1 day', 'test')""", security.token_hash(enrol_token))
+        first = await enroll({"facts": facts})
+        stored = await db.fetchval("SELECT agent_token_hash FROM hosts WHERE id = %s", first["host_id"])
+
+        attack = await enroll({"facts": dict(facts, machine_id="m-evil", hostname="evil")})
+        assert attack["host_id"] != first["host_id"]
+        assert await db.fetchval("SELECT agent_token_hash FROM hosts WHERE id = %s", first["host_id"]) == stored
+
+        again = await enroll({"facts": facts, "agent_token": first["agent_token"]})
+        assert again["host_id"] == first["host_id"]
+
+        admin = Principal(user_id=1, name="Ada", role="admin")
+        await hosts.allow_reenrol(admin, first["host_id"])
+        assert await db.fetchval("SELECT agent_token_hash FROM hosts WHERE id = %s", first["host_id"]) is None
+        fresh = await enroll({"facts": facts})
+        assert fresh["host_id"] == first["host_id"]
+        assert await db.fetchval("SELECT agent_token_hash FROM hosts WHERE id = %s",
+                                 first["host_id"]) == security.token_hash(fresh["agent_token"])
+
+    pg.run_until_complete(check())
