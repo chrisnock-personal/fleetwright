@@ -83,9 +83,12 @@ async def sign_in_guard(request: Request, call_next):
     if not await db.fetchval("SELECT EXISTS (SELECT 1 FROM users)"):
         return redirect("/setup")
     uid = request.session.get("uid")
-    u = await db.fetchone("SELECT id, email, name, role FROM users WHERE id = %s", uid) if uid else None
-    if not u:
+    u = await db.fetchone("SELECT id, email, name, role, session_version FROM users WHERE id = %s",
+                          uid) if uid else None
+    # A session made before the user's last password set or sign-out has ended (#81).
+    if not u or request.session.get("sv", 0) != u["session_version"]:
         request.session.pop("uid", None)
+        request.session.pop("sv", None)
         nxt = path + (f"?{request.url.query}" if request.url.query else "")
         return redirect(f"/login?next={nxt}" if path != "/" else "/login")
     request.state.user = u
@@ -133,10 +136,11 @@ def _safe_next(target: str | None) -> str:
     return target
 
 
-def _sign_in(request: Request, user_id: int) -> None:
+def _sign_in(request: Request, user_id: int, session_version: int = 0) -> None:
     csrf = request.session.get("csrf")
     request.session.clear()
     request.session["uid"] = user_id
+    request.session["sv"] = session_version
     if csrf:
         request.session["csrf"] = csrf
 
@@ -177,20 +181,31 @@ async def login(request: Request):
     if await _throttled(key):
         error = "Too many attempts. Wait 15 minutes, or ask an admin for a setup link."
     else:
-        row = await db.fetchone("SELECT id, password_hash FROM users WHERE email = %s", email)
+        row = await db.fetchone("SELECT id, password_hash, session_version FROM users WHERE email = %s", email)
         if security.check_password(row["password_hash"] if row else None, str(form.get("password", ""))) and row:
             await _clear_failures(key)
             await db.execute("UPDATE users SET last_login = NOW() WHERE id = %s", row["id"])
-            _sign_in(request, row["id"])
+            _sign_in(request, row["id"], row["session_version"])
             return redirect(nxt)
         await _record_failure(key)
         error = "That email and password don't match an account."
     return render(request, "login.html", email=email, next=nxt, error=error, http_status=401)
 
 
+async def end_sessions(user_id: int) -> int:
+    """End every sign-in session this person has, on every browser: the cookies are
+    stateless, so this raises the version they must match. Returns the new version."""
+    return await db.fetchval(
+        "UPDATE users SET session_version = session_version + 1 WHERE id = %s RETURNING session_version", user_id)
+
+
 @app.post("/logout")
 async def logout(request: Request):
     await form_data(request)
+    if request.state.user:
+        # Signing out ends this session everywhere it was copied, and the person's
+        # other sessions with it: a stolen cookie stops working too.
+        await end_sessions(request.state.user["id"])
     request.session.clear()
     return redirect("/login")
 
@@ -288,11 +303,14 @@ async def welcome(request: Request, token: str):
     error = security.password_problem(str(form.get("password", "")), str(form.get("confirm", "")))
     if error:
         return render(request, "welcome.html", person=person, error=error, http_status=400)
-    await db.execute("""UPDATE users SET password_hash = %s, setup_token = NULL, setup_expires = NULL,
-                               last_login = NOW() WHERE id = %s""",
-                     security.hash_password(str(form["password"])), person["id"])
+    # A new password ends every session from before it (a reset locks an intruder out).
+    version = await db.fetchval(
+        """UPDATE users SET password_hash = %s, setup_token = NULL, setup_expires = NULL, last_login = NOW(),
+                            session_version = session_version + 1
+            WHERE id = %s RETURNING session_version""",
+        security.hash_password(str(form["password"])), person["id"])
     await db.audit(person["name"], "Set a password from a setup link")
-    _sign_in(request, person["id"])
+    _sign_in(request, person["id"], version)
     return redirect("/")
 
 
