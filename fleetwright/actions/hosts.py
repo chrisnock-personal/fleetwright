@@ -11,7 +11,7 @@ from typing import Optional
 import asyncssh
 
 from .. import db, fleet, gateway
-from .core import Principal, action, invalid, not_found
+from .core import ActionError, Principal, action, invalid, not_found
 
 STATUS_FILTERS = {
     "all": ("All", "TRUE"),
@@ -260,12 +260,32 @@ async def add_ssh(who: Principal, hosts: list[dict], credential_id: Optional[int
 _UNSET = object()
 
 
+def _check_host_key_change(who: Principal, h: dict, keys: Optional[list[str]], address, port) -> None:
+    """Once an SSH host has recorded keys (pinned on first use or pasted), only an admin
+    may clear or replace them, or point the host somewhere else: either lets the next
+    connection trust a different machine, which is what admin-only Forget host keys is
+    for. An operator may still record keys for a host that has none."""
+    if h["mode"] != "ssh" or who.can("admin"):
+        return
+    recorded = list(h.get("ssh_known_hosts") or [])
+    if not (recorded or h.get("ssh_host_key")):
+        return
+    if keys is not None and (h.get("ssh_host_key") or keys != recorded):
+        raise ActionError("forbidden", "Replacing or clearing a host's recorded SSH host keys needs the Admin role.")
+    moved = (address is not _UNSET and address is not None and str(address).strip() != (h.get("address") or "")) \
+        or (port is not _UNSET and port is not None and int(port) != int(h.get("port") or 22))
+    if moved:
+        raise ActionError("forbidden", "Changing the address or port of a host with recorded SSH host keys "
+                                       "needs the Admin role.")
+
+
 @action("hosts.edit", "operator")
 async def edit(who: Principal, host_id: int, *, name=_UNSET, address=_UNSET, port=_UNSET, credential_id=_UNSET,
                group_id=_UNSET, tags=_UNSET, held=_UNSET, manage_snaps=_UNSET,
                known_hosts=_UNSET, release_unowned_hold: bool = False) -> dict:
     """Change a host's name, group, tags, "never install" list, snap management, and
     (SSH hosts) address, port, key and recorded host keys (empty known_hosts clears them).
+    Once a host has recorded keys, changing them, its address or its port needs Admin.
     An explicit operator release queues one scan that unholds a hold we never owned."""
     h = await _get(host_id)
     keys = None
@@ -274,6 +294,7 @@ async def edit(who: Principal, host_id: int, *, name=_UNSET, address=_UNSET, por
         if key_errors:
             raise invalid(key_errors)
         keys = list(dict.fromkeys(key for _, key in entries))
+    _check_host_key_change(who, h, keys, address, port)
     if manage_snaps is not _UNSET:
         want = bool(manage_snaps)
         if want != bool(h.get("manage_snaps")):

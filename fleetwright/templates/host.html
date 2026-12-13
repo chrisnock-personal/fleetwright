@@ -155,8 +155,9 @@
             {{ csrf_field() }}
             <div class="field"><label for="hname">Name</label><input class="input mono" id="hname" name="name" value="{{ h.name }}"></div>
             {% if h.mode == 'ssh' %}
-            <div class="field"><label for="address">Address</label><input class="input" id="address" name="address" value="{{ h.address }}"></div>
-            <div class="field"><label for="port">Port</label><input class="input short" id="port" name="port" value="{{ h.port }}" inputmode="numeric"></div>
+            {% set keys_locked = (h.ssh_host_key or h.ssh_known_hosts) and not may('hosts.forget_key') %}
+            <div class="field"><label for="address">Address</label><input class="input" id="address" name="address" value="{{ h.address }}" {{ 'readonly' if keys_locked }}></div>
+            <div class="field"><label for="port">Port</label><input class="input short" id="port" name="port" value="{{ h.port }}" inputmode="numeric" {{ 'readonly' if keys_locked }}>{% if keys_locked %}<span class="help">This host has recorded SSH host keys, so moving it needs an admin.</span>{% endif %}</div>
             <div class="field"><label for="credential_id">SSH key</label><select id="credential_id" name="credential_id">{% for k in keys %}<option value="{{ k.id }}" {{ 'selected' if k.id == h.credential_id }}>{{ k.name }} (as {{ k.username }})</option>{% endfor %}</select></div>
             {% endif %}
             <div class="field"><label for="group_id">Group</label><select id="group_id" name="group_id"><option value="">No group</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == h.group_id }}>{{ g.name }}</option>{% endfor %}</select></div>
@@ -185,10 +186,15 @@
         <div class="panel-head"><h2>Known host keys</h2><span class="hint">ssh-keyscan</span></div>
         <form class="pad" method="post" action="/hosts/{{ h.id }}/known-hosts" style="display:flex;flex-direction:column;gap:10px">
           {{ csrf_field() }}
-          <textarea class="input" name="known_hosts" rows="4" placeholder="10.0.0.11 ssh-ed25519 AAAA…">{% for k in h.ssh_known_hosts or [] %}{{ h.address }} {{ k }}
+          {% set keys_locked = (h.ssh_host_key or h.ssh_known_hosts) and not may('hosts.forget_key') %}
+          <textarea class="input" name="known_hosts" rows="4" placeholder="10.0.0.11 ssh-ed25519 AAAA…" {{ 'readonly' if keys_locked }}>{% for k in h.ssh_known_hosts or [] %}{{ h.address }} {{ k }}
 {% endfor %}</textarea>
+          {% if keys_locked %}
+          <span class="help">This host's keys are recorded. Replacing or clearing them needs an admin.</span>
+          {% else %}
           <span class="help">Paste <code class="mono">ssh-keyscan {{ h.address }}</code> output to check the host's keys on every connection. Leave empty to clear them and go back to pinning the first key offered.</span>
           <button type="submit" class="btn small">Save host keys</button>
+          {% endif %}
         </form>
       </section>
       {% endif %}

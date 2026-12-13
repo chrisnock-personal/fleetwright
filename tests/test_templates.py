@@ -85,3 +85,27 @@ def test_an_operator_sees_no_admin_button():
 def test_an_admin_sees_the_admin_button():
     html = page("admin", **schedules_ctx())
     assert "value=\"approve\"" in html
+
+
+def host_ctx(**keys):
+    h = {"id": 3, "name": "web-01", "mode": "ssh", "address": "10.0.0.1", "port": 22, "credential_id": 7,
+         "group_id": None, "tags": [], "held": [], "ssh_host_key": None, "ssh_known_hosts": [],
+         "os_holds": [], "phased_updates": [], "snapd": None, "auto_updates": None, "policies": [],
+         "same_machine_id": [], **keys}
+    return dict(name="host.html", h=h, server_agent={"version": "0", "bundle": "x", "files": {}}, twins=[],
+                pending=[], counts={}, kind="all", new_pkgs=[], history=[], changes=[], active_task=None,
+                policies=[], groups=[], keys=[{"id": 7, "name": "fleet", "username": "fw"}])
+
+
+def test_an_operator_sees_recorded_host_keys_and_the_address_as_read_only():
+    html = page("operator", **host_ctx(ssh_host_key="ssh-ed25519 AAAA"))
+    assert "Save host keys" not in html and "needs an admin" in html
+    assert 'name="address" value="10.0.0.1" readonly' in html
+    # With nothing recorded yet, an operator may still paste keys and edit the address.
+    html = page("operator", **host_ctx())
+    assert "Save host keys" in html and 'name="address" value="10.0.0.1" >' in html
+
+
+def test_an_admin_can_still_change_recorded_host_keys():
+    html = page("admin", **host_ctx(ssh_host_key="ssh-ed25519 AAAA"))
+    assert "Save host keys" in html and "needs an admin" not in html
