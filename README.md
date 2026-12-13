@@ -244,7 +244,11 @@ copy of `pkgops.py` and uses no sudo.
   `FLEETWRIGHT_PUBLIC_URL` and `FLEETWRIGHT_TLS_NAMES`). **Settings → HTTPS**
   shows the fingerprint, takes your own certificate and key (checked first;
   the old pair comes back if the new one won't load) or makes a new
-  self-signed one. `FLEETWRIGHT_TLS=off` serves plain HTTP for a TLS proxy.
+  self-signed one. `FLEETWRIGHT_TLS=off` serves plain HTTP for a TLS proxy;
+  set `FLEETWRIGHT_TRUSTED_PROXIES` to that proxy's address so its
+  `X-Forwarded-For` is believed. No one else's is (with HTTPS on, no one's by
+  default), so a client can't pick its own address to dodge the sign-in throttle.
+  Sign-in failures are also limited per account across all addresses (20 in 15 minutes).
   Session cookies are HTTPS-only whenever TLS is on.
 - **Agents verify the server during the TLS handshake**, before sending their
   token. The install command pins the server's public key
