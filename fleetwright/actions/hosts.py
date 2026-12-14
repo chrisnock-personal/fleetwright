@@ -32,8 +32,13 @@ def public(row: dict) -> dict:
     return {k: v for k, v in row.items() if k not in PRIVATE}
 
 
+# How long Allow re-enrolment stays open (#86).
+REENROL_HOURS = 24
+
+
 async def _get(host_id: int) -> dict:
-    h = await db.fetchone("""SELECT h.*, g.name AS group_name, c.name AS key_name, c.username AS key_user
+    h = await db.fetchone("""SELECT h.*, g.name AS group_name, c.name AS key_name, c.username AS key_user,
+                                      (h.reenrol_until IS NOT NULL AND h.reenrol_until > NOW()) AS reenrol_open
                                FROM hosts h LEFT JOIN groups g ON g.id = h.group_id
                                LEFT JOIN ssh_credentials c ON c.id = h.credential_id WHERE h.id = %s""", host_id)
     if not h:
@@ -377,13 +382,18 @@ async def forget_key(who: Principal, host_id: int) -> dict:
 async def allow_reenrol(who: Principal, host_id: int) -> dict:
     """Let the next enrolment that matches an agent host take it over without that host's
     agent token (a reinstall that lost /etc/fleetwright-agent). The host's current agent
-    token stops working at once."""
+    token stops working at once, and the window closes REENROL_HOURS later whether or not
+    an enrolment used it."""
     h = await _get(host_id)
     if h["mode"] != "agent":
         raise invalid("Only agent hosts are enrolled.")
-    await db.execute("UPDATE hosts SET agent_token_hash = NULL WHERE id = %s", host_id)
-    await db.audit(who.actor, f"Allowed the next enrolment to take over {h['name']}")
-    return {"ok": True}
+    await db.execute(
+        """UPDATE hosts SET agent_token_hash = NULL,
+                            reenrol_until = NOW() + make_interval(hours => %s)
+            WHERE id = %s""", REENROL_HOURS, host_id)
+    await db.audit(who.actor, f"Allowed the next enrolment to take over {h['name']} "
+                              f"for {REENROL_HOURS} hours")
+    return {"ok": True, "reenrol_hours": REENROL_HOURS}
 
 
 @action("hosts.delete", "admin")

@@ -207,10 +207,19 @@ def test_a_name_match_with_the_hosts_token_keeps_an_older_host(db):
 def test_an_admin_allowing_re_enrolment_lets_a_reinstall_without_its_token_keep_the_host(db):
     host, _ = victim(db)
     host["agent_token_hash"] = None                   # what hosts.allow_reenrol does
+    host["reenrol_open"] = True                       # ...and its window is still open
     again = enroll(facts(ID_A, boot_id="boot-b"))
     assert again["host_id"] == host["id"]
     assert host["agent_token_hash"] == gateway.security.token_hash(again["agent_token"])
     assert db.audit_log[-1][1].startswith("Re-enrolled")
+
+
+def test_an_expired_re_enrolment_window_is_no_window(db):
+    host, _ = victim(db)
+    host["agent_token_hash"] = None                   # cleared by an admin, but the window has closed
+    host["reenrol_open"] = False
+    again = enroll(facts(ID_A, boot_id="boot-b"))
+    assert_not_taken_over(db, host, None, again)
 
 
 def _agent_module():

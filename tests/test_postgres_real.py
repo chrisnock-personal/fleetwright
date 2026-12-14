@@ -55,6 +55,60 @@ def test_first_admin_is_created_against_real_postgres(pg):
     pg.run_until_complete(check())
 
 
+def test_clearing_a_lockout_frees_only_that_account_against_real_postgres(pg):
+    from fleetwright import unlock
+
+    async def check():
+        for email in ("vic@example.com", "other@example.com"):
+            await db.execute(
+                "INSERT INTO users (email, name, role, password_hash) VALUES (%s, %s, 'admin', 'hash')",
+                email, email.split("@")[0])
+        for _ in range(web.FAILURE_LIMIT):
+            await web._record_failure("10.0.0.1|vic@example.com")
+        for _ in range(web.ACCOUNT_FAILURE_LIMIT):
+            await web._record_failure("*|vic@example.com")
+        await web._record_failure("10.0.0.2|other@example.com")
+        assert await web._throttled("10.0.0.1|vic@example.com")
+        assert await web._throttled("*|vic@example.com", web.ACCOUNT_FAILURE_LIMIT)
+
+        assert await unlock.clear_lockout("  Vic@Example.com ")
+        assert not await web._throttled("10.0.0.1|vic@example.com")
+        assert not await web._throttled("*|vic@example.com", web.ACCOUNT_FAILURE_LIMIT)
+        # Another account's failures are left alone, and an unknown email changes nothing.
+        assert await db.fetchval(
+            "SELECT COUNT(*) FROM sign_in_failures WHERE key = '10.0.0.2|other@example.com'") == 1
+        assert not await unlock.clear_lockout("nobody@example.com")
+        assert await db.fetchval(
+            "SELECT COUNT(*) FROM audit_log WHERE what = 'Cleared the sign-in lockout for vic@example.com'") == 1
+
+    pg.run_until_complete(check())
+
+
+def test_allow_re_enrolment_window_closes_after_24_hours_against_real_postgres(pg):
+    from fleetwright import gateway
+    from fleetwright.actions import hosts as host_actions
+    from fleetwright.actions.core import Principal
+
+    async def check():
+        host_id = await db.fetchval(
+            "INSERT INTO hosts (name, mode, agent_token_hash) VALUES ('win-host', 'agent', 'old') RETURNING id")
+        admin = Principal(user_id=1, name="Ada", role="admin")
+        await host_actions.allow_reenrol(admin, host_id)
+        hours = await db.fetchval(
+            "SELECT EXTRACT(EPOCH FROM (reenrol_until - NOW())) / 3600 FROM hosts WHERE id = %s", host_id)
+        assert 23.9 < float(hours) <= 24.0
+        assert (await host_actions.get_host(admin, host_id))["reenrol_open"] is True
+
+        await db.execute("UPDATE hosts SET reenrol_until = NOW() - INTERVAL '1 second' WHERE id = %s", host_id)
+        assert (await host_actions.get_host(admin, host_id))["reenrol_open"] is False
+        row = await db.fetchone(
+            """SELECT *, (reenrol_until IS NOT NULL AND reenrol_until > NOW()) AS reenrol_open
+                 FROM hosts WHERE id = %s""", host_id)
+        assert gateway.proves_host(row, "") is False
+
+    pg.run_until_complete(check())
+
+
 def test_unowned_hold_is_persisted_and_notified_once_against_real_postgres(pg):
     async def check():
         host_id = await db.fetchval("INSERT INTO hosts (name, mode) VALUES ('hold-host', 'ssh') RETURNING id")

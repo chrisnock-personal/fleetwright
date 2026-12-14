@@ -99,7 +99,7 @@ Generated from the code: each endpoint, the lowest role allowed, and what it doe
 | `POST /hosts/move` | Operator | Move hosts to a group (or out of any). |
 | `POST /hosts/scan` | Operator | Scan hosts for updates now (all hosts when none are given). |
 | `POST /hosts/{host_id}/forget-host-key` | Admin | Clear a host's pinned and pasted SSH host keys; the next connection pins whatever key it offers. |
-| `POST /hosts/{host_id}/allow-reenrol` | Admin | Let the next enrolment that matches an agent host take it over without that host's agent token (a reinstall that lost /etc/fleetwright-agent). The host's current agent token stops working at once. |
+| `POST /hosts/{host_id}/allow-reenrol` | Admin | Let the next enrolment that matches an agent host take it over without that host's agent token (a reinstall that lost /etc/fleetwright-agent). The host's current agent token stops working at once, and the window closes 24 hours later. |
 | `DELETE /hosts/{host_id}` | Admin | Remove hosts and their history. Agents on them can no longer connect. |
 | `POST /hosts/delete` | Admin | Remove hosts and their history. Agents on them can no longer connect. |
 
