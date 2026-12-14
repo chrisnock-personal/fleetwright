@@ -166,10 +166,13 @@
             <span class="help">Off (default): only report snaps; snapd refreshes them itself. On: hold snapd's auto-refreshes and install snaps in FleetWright runs, with their windows and limits.</span>
             <button type="submit" class="btn primary">Save</button>
           </form>
-          {% if may('hosts.forget_key') or may('hosts.delete') %}
+          {% if may('hosts.forget_key') or may('hosts.allow_reenrol') or may('hosts.delete') %}
           <div class="actions-row" style="margin-top:12px">
             {% if may('hosts.forget_key') and h.mode == 'ssh' and (h.ssh_host_key or h.ssh_known_hosts) %}
             <form method="post" action="/hosts/{{ h.id }}/forget-key" class="inline-form">{{ csrf_field() }}<button class="btn small" type="submit">Forget host keys</button></form>
+            {% endif %}
+            {% if may('hosts.allow_reenrol') and h.mode == 'agent' %}
+            <form method="post" action="/hosts/{{ h.id }}/allow-reenrol" class="inline-form" data-confirm="Let the next install command take over {{ h.name }}? Its current agent stops connecting.">{{ csrf_field() }}<button class="btn small" type="submit">Allow re-enrolment</button></form>
             {% endif %}
             {% if may('hosts.delete') %}
             <form method="post" action="/hosts/{{ h.id }}/delete" class="inline-form" data-confirm="Remove {{ h.name }} and its history?">{{ csrf_field() }}<button class="btn small danger" type="submit">Remove host</button></form>

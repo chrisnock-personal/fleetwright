@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -150,6 +151,22 @@ class EnrollIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = ""
     facts: EnrollFacts
+    # A reinstall's proof that it is the host it claims to be: the agent token that
+    # host already has (from /etc/fleetwright-agent/agent.json).
+    agent_token: str = ""
+
+
+def proves_host(host: dict, agent_token: str) -> bool:
+    """May this enrolment take over an existing agent host? Only with that host's own
+    agent token, or when an admin has cleared the token to allow a fresh enrolment
+    (Allow re-enrolment). An enrolment token alone is not enough: it is shared by every
+    host it installed, and the facts that match a host (instance id, machine id,
+    hostname) can be read or copied, so anyone holding one could otherwise re-key a
+    host and take over its tasks."""
+    stored = host.get("agent_token_hash")
+    if not stored:
+        return True
+    return bool(agent_token) and hmac.compare_digest(security.token_hash(agent_token), stored)
 
 
 def checked_enroll(body: Any) -> EnrollIn:
@@ -189,24 +206,32 @@ async def enroll(request: Request):
         # Look up both ids: a reinstall keeps its instance id even if its machine
         # id changed, and an old agent has no instance id to look up.
         candidates = await db.fetch(
-            """SELECT id, name, hostname, boot_id, agent_connected, instance_id FROM hosts
+            """SELECT id, name, hostname, boot_id, agent_connected, instance_id, agent_token_hash FROM hosts
                 WHERE mode = 'agent' AND ((%s <> '' AND machine_id = %s)
                                           OR (%s <> '' AND instance_id = %s))
                 ORDER BY id""", machine_id, machine_id, instance, instance)
         reuse = same_machine(facts, str(facts.get("hostname") or ""), candidates)
         if not reuse and candidates:
             clone_of = candidates[0]["name"]
+    unproven = None   # the host this enrolment claimed to be without proving it
+    if reuse and not proves_host(reuse, body.agent_token):
+        unproven, reuse = reuse["name"], None
     if reuse:
         name = reuse["name"]
     else:
-        taken = await db.fetchone("SELECT id, mode, machine_id, instance_id FROM hosts WHERE name = %s", name)
+        taken = await db.fetchone(
+            "SELECT id, mode, machine_id, instance_id, agent_token_hash FROM hosts WHERE name = %s", name)
         # By name only for an agent host enrolled before machine ids were recorded; a
         # different machine that happens to share a hostname mustn't take a host over,
         # nor may a different installation with the same name.
         other_install = bool(instance and taken and taken["instance_id"] and taken["instance_id"] != instance)
-        if taken and taken["mode"] == "agent" and not taken["machine_id"] and not clone_of and not other_install:
-            reuse = taken
-        elif taken:
+        if taken and taken["mode"] == "agent" and not taken["machine_id"] and not clone_of and not other_install \
+                and not unproven:
+            if proves_host(taken, body.agent_token):
+                reuse = taken
+            else:
+                unproven = taken["name"]
+        if taken and not reuse:
             name = f"{name}-{security.new_token(3).lower()}"
     if reuse:
         host_id = reuse["id"]
@@ -222,7 +247,12 @@ async def enroll(request: Request):
             name, str(facts.get("address") or (request.client.host if request.client else "")),
             row["group_id"], row["tags"], security.token_hash(agent_token), pin or None, instance or None)
         what = f"Enrolled agent on {name}"
-        if clone_of:
+        if unproven:
+            what += (f" (it matched the existing host {unproven} but didn't present that host's agent "
+                     f"token, so it was enrolled as a new host. If this was a reinstall of {unproven}, "
+                     f"an admin can remove this host, use Allow re-enrolment on {unproven} and run "
+                     "the install command again)")
+        elif clone_of:
             what += (f" (it has the same /etc/machine-id as {clone_of}: a cloned machine? "
                      "Give it its own, then reinstall the agent)")
     if facts.get("os_id"):

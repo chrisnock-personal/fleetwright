@@ -85,12 +85,17 @@ def db(monkeypatch):
     return fake
 
 
-def enroll(facts):
+def enroll(facts, proof=None):
+    """Enrol with the shared enrolment token; proof is the agent token a reinstall
+    sends (what the host already holds in /etc/fleetwright-agent)."""
     class Request:
         client = SimpleNamespace(host="192.0.2.10")
 
         async def json(self):
-            return {"token": TOKEN, "facts": facts}
+            body = {"token": TOKEN, "facts": facts}
+            if proof is not None:
+                body["agent_token"] = proof
+            return body
 
     return asyncio.run(gateway.enroll(Request()))
 
@@ -115,7 +120,7 @@ def test_two_containers_with_identical_legacy_facts_get_two_hosts(db):
 
 def test_a_reinstall_with_the_same_instance_id_keeps_its_host(db):
     first = enroll(facts(ID_A))
-    again = enroll(facts(ID_A, machine_id="machine-b", boot_id="boot-b"))
+    again = enroll(facts(ID_A, machine_id="machine-b", boot_id="boot-b"), proof=first["agent_token"])
     assert again["host_id"] == first["host_id"]
     assert again["name"] == first["name"]
     assert "Re-enrolled" in db.audit_log[-1][1]
@@ -124,7 +129,7 @@ def test_a_reinstall_with_the_same_instance_id_keeps_its_host(db):
 def test_an_agent_without_an_instance_id_uses_the_old_checks(db):
     first = enroll(facts())
     db.hosts[0]["agent_connected"] = True   # install.sh enrols before restarting the old agent
-    again = enroll(facts())
+    again = enroll(facts(), proof=first["agent_token"])
     assert again["host_id"] == first["host_id"]
     assert db.audit_log[-1][1].startswith("Re-enrolled")
 
@@ -138,5 +143,118 @@ def test_an_upgraded_legacy_host_records_its_instance_id(db):
     first = enroll(facts())
     asyncio.run(fleet.record_facts(first["host_id"], facts(ID_A)))
     assert db.hosts[0]["instance_id"] == ID_A
-    assert enroll(facts(ID_A))["host_id"] == first["host_id"]
+    assert enroll(facts(ID_A), proof=first["agent_token"])["host_id"] == first["host_id"]
     assert enroll(facts(ID_B))["host_id"] != first["host_id"]
+
+
+# ─── #79: an enrolment token alone must not take over an existing host ───────
+
+def victim(db, instance=ID_A, **changes):
+    """An enrolled host whose agent holds its own token; returns (host, agent token)."""
+    first = enroll(facts(instance, **changes))
+    return db.hosts[0], first["agent_token"]
+
+
+def assert_not_taken_over(db, host, token_hash, result):
+    assert result["host_id"] != host["id"]
+    assert result["name"] != host["name"]
+    assert host["agent_token_hash"] == token_hash     # the real agent still connects
+    assert "didn't present that host's agent token" in db.audit_log[-1][1]
+
+
+def test_a_copied_instance_id_does_not_take_over_the_host(db):
+    host, _ = victim(db)
+    before = host["agent_token_hash"]
+    # Path A: the attacker copies the instance id (shown to viewers) from another machine.
+    attack = enroll(facts(ID_A, machine_id="attacker", boot_id="attacker-boot", hostname="evil"))
+    assert_not_taken_over(db, host, before, attack)
+
+
+def test_a_copied_machine_id_and_hostname_do_not_take_over_an_offline_host(db):
+    host, _ = victim(db, instance=None)
+    host["agent_connected"] = False                   # e.g. rebooting
+    before = host["agent_token_hash"]
+    # Path B: no instance id; the machine id and hostname match, so the old checks
+    # would treat it as a reinstall.
+    attack = enroll(facts(None, boot_id="attacker-boot"))
+    assert_not_taken_over(db, host, before, attack)
+
+
+def test_a_wrong_agent_token_is_no_proof(db):
+    host, _ = victim(db)
+    before = host["agent_token_hash"]
+    attack = enroll(facts(ID_A), proof="not-the-hosts-token")
+    assert_not_taken_over(db, host, before, attack)
+
+
+def test_a_name_match_does_not_take_over_an_older_host(db):
+    # An agent host from before machine ids were recorded is matched by name alone.
+    host, _ = victim(db, instance=None)
+    host["machine_id"] = None
+    before = host["agent_token_hash"]
+    attack = enroll({"hostname": "web", "address": "10.9.0.66"})
+    assert_not_taken_over(db, host, before, attack)
+
+
+def test_a_name_match_with_the_hosts_token_keeps_an_older_host(db):
+    host, token = victim(db, instance=None)
+    host["machine_id"] = None
+    again = enroll({"hostname": "web", "address": "10.9.0.1"}, proof=token)
+    assert again["host_id"] == host["id"]
+    assert db.audit_log[-1][1].startswith("Re-enrolled")
+
+
+def test_an_admin_allowing_re_enrolment_lets_a_reinstall_without_its_token_keep_the_host(db):
+    host, _ = victim(db)
+    host["agent_token_hash"] = None                   # what hosts.allow_reenrol does
+    again = enroll(facts(ID_A, boot_id="boot-b"))
+    assert again["host_id"] == host["id"]
+    assert host["agent_token_hash"] == gateway.security.token_hash(again["agent_token"])
+    assert db.audit_log[-1][1].startswith("Re-enrolled")
+
+
+def _agent_module():
+    import importlib.util
+    import sys
+    from fleetwright import pkgops
+    sys.modules.setdefault("pkgops", pkgops)
+    spec = importlib.util.spec_from_file_location("fleetwright_agent_79", gateway.AGENT_FILES["fleetwright_agent.py"])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_reinstalling_agent_sends_its_token_only_to_its_own_server(tmp_path, monkeypatch):
+    import json
+    agent = _agent_module()
+    conf = tmp_path / "agent.json"
+    monkeypatch.setattr(agent, "CONFIG_PATH", str(conf))
+    assert agent.existing_agent_token("https://fw:8443") == ""            # first install
+    conf.write_text(json.dumps({"server": "https://fw:8443", "token": "held-token"}))
+    assert agent.existing_agent_token("https://fw:8443") == "held-token"  # reinstall
+    assert agent.existing_agent_token("https://other:8443") == ""         # never to another server
+    conf.write_text("not json")
+    assert agent.existing_agent_token("https://fw:8443") == ""
+
+    sent = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({"agent_token": "new", "host_id": 1, "name": "web"}).encode()
+
+    def urlopen(req, timeout, context):
+        sent.update(json.loads(req.data))
+        return Response()
+
+    conf.write_text(json.dumps({"server": "https://fw:8443", "token": "held-token"}))
+    monkeypatch.setattr(agent.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(agent, "host_facts", lambda server: {"hostname": "web"})
+    assert agent.enroll("https://fw:8443/", "enrol-token") == 0
+    assert sent["agent_token"] == "held-token" and sent["token"] == "enrol-token"
+    assert json.loads(conf.read_text())["token"] == "new"

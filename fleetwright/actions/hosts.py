@@ -352,6 +352,19 @@ async def forget_key(who: Principal, host_id: int) -> dict:
     return {"ok": True}
 
 
+@action("hosts.allow_reenrol", "admin")
+async def allow_reenrol(who: Principal, host_id: int) -> dict:
+    """Let the next enrolment that matches an agent host take it over without that host's
+    agent token (a reinstall that lost /etc/fleetwright-agent). The host's current agent
+    token stops working at once."""
+    h = await _get(host_id)
+    if h["mode"] != "agent":
+        raise invalid("Only agent hosts are enrolled.")
+    await db.execute("UPDATE hosts SET agent_token_hash = NULL WHERE id = %s", host_id)
+    await db.audit(who.actor, f"Allowed the next enrolment to take over {h['name']}")
+    return {"ok": True}
+
+
 @action("hosts.delete", "admin")
 async def delete(who: Principal, host_ids: list[int]) -> dict:
     """Remove hosts and their history. Agents on them can no longer connect."""

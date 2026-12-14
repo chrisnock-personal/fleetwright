@@ -39,7 +39,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pkgops  # noqa: E402
 
-AGENT_VERSION = "0.4.3"
+AGENT_VERSION = "0.4.4"
 AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 # The files a self-update may replace; the server can't name any other path.
 # The '.prev' copies and the wrapper are deliberately not in this set: they're
@@ -88,7 +88,12 @@ def enroll(server: str, token: str, ca_file: str | None = None, insecure: bool =
         with open(ca_file) as f:
             trust.append(f.read())
     cfg = {"server": server, "trust": trust, "insecure": insecure}
-    body = json.dumps({"token": token, "facts": host_facts(server)}).encode()
+    request = {"token": token, "facts": host_facts(server)}
+    proof = existing_agent_token(server)
+    if proof:
+        # A reinstall: the server re-keys this host only for its current agent token.
+        request["agent_token"] = proof
+    body = json.dumps(request).encode()
     req = urllib.request.Request(f"{server}/api/agent/enroll", data=body,
                                  headers={"Content-Type": "application/json"})
     try:
@@ -105,6 +110,19 @@ def enroll(server: str, token: str, ca_file: str | None = None, insecure: bool =
     save_config(cfg)
     print(f"Enrolled as {data['name']} (host {data['host_id']})")
     return 0
+
+
+def existing_agent_token(server: str) -> str:
+    """The agent token this host already holds for this server, if it was enrolled
+    before: the proof a reinstall needs to keep its host. Never sent to a different
+    server."""
+    try:
+        cfg = load_config()
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(cfg, dict) or str(cfg.get("server") or "").rstrip("/") != server:
+        return ""
+    return str(cfg.get("token") or "")
 
 
 def host_facts(server: str) -> dict:
