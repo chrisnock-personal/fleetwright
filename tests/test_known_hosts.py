@@ -14,6 +14,7 @@ from fleetwright.actions.core import ActionError, Principal
 from fleetwright.actions.hosts import parse_known_hosts
 
 WHO = Principal(1, "Ada", "operator")
+ADMIN = Principal(2, "Root", "admin")
 ED = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
 RSA = asyncssh.generate_private_key("ssh-rsa", key_size=2048).export_public_key().decode().strip()
 
@@ -127,14 +128,14 @@ def test_edit_replaces_and_clears_recorded_keys(fake_db, monkeypatch):
         return dict(host)
 
     monkeypatch.setattr(host_actions, "_get", get)
-    asyncio.run(host_actions.edit(WHO, 1, known_hosts=f"10.0.0.1 {ED}"))
+    asyncio.run(host_actions.edit(ADMIN, 1, known_hosts=f"10.0.0.1 {ED}"))
     key_writes = [u for u in fake_db.updates if "ssh_known_hosts" in u[0]]
     sql, args = key_writes[-1]
     assert "ssh_host_key = NULL" in sql and args == ([ED], 1)
 
     with pytest.raises(ActionError, match="line 1"):
-        asyncio.run(host_actions.edit(WHO, 1, known_hosts="10.0.0.1 ssh-ed25519 !!!"))
-    asyncio.run(host_actions.edit(WHO, 1, known_hosts=""))
+        asyncio.run(host_actions.edit(ADMIN, 1, known_hosts="10.0.0.1 ssh-ed25519 !!!"))
+    asyncio.run(host_actions.edit(ADMIN, 1, known_hosts=""))
     assert [u for u in fake_db.updates if "ssh_known_hosts" in u[0]][-1][1] == ([], 1)
 
 
@@ -233,3 +234,52 @@ def test_known_hosts_migration_is_loaded():
     from fleetwright import db
 
     assert "0004.ssh-known-hosts" in {m.id for m in read_migrations(str(db.MIGRATIONS_DIR))}
+
+
+# ─── #80: clearing or replacing recorded keys is admin-only, like Forget host keys ──
+
+def _host_with(monkeypatch, **keys):
+    host = {"id": 1, "name": "web-01", "mode": "ssh", "address": "10.0.0.1", "port": 22,
+            "credential_id": 7, "group_id": None, "tags": [], "held": [], "ssh_host_key": None,
+            "ssh_known_hosts": [], **keys}
+
+    async def get(_host_id):
+        return dict(host)
+
+    monkeypatch.setattr(host_actions, "_get", get)
+    return host
+
+
+@pytest.mark.parametrize("keys", [{"ssh_host_key": "pinned on first use"}, {"ssh_known_hosts": [RSA]}])
+@pytest.mark.parametrize("change", [
+    {"known_hosts": ""},                                   # clear: the next connection trusts any key
+    {"known_hosts": f"10.0.0.1 {ED}"},                     # replace with the operator's own key
+    {"address": "203.0.113.66"},                           # point it at another machine
+    {"port": 2222},
+    {"address": "203.0.113.66", "known_hosts": f"203.0.113.66 {ED}"},
+])
+def test_an_operator_cannot_clear_replace_or_move_recorded_host_keys(fake_db, monkeypatch, keys, change):
+    _host_with(monkeypatch, **keys)
+    with pytest.raises(ActionError) as e:
+        asyncio.run(host_actions.edit(WHO, 1, **change))
+    assert e.value.code == "forbidden" and e.value.status == 403
+    assert fake_db.updates == [] and fake_db.audits == []   # nothing written before the refusal
+
+
+def test_an_operator_can_still_edit_everything_else_and_record_keys_for_a_host_without_any(fake_db, monkeypatch):
+    _host_with(monkeypatch, ssh_known_hosts=[RSA])
+    # The edit form posts the unchanged address, port and keys with every save.
+    asyncio.run(host_actions.edit(WHO, 1, address="10.0.0.1", port=22, known_hosts=f"10.0.0.1 {RSA}",
+                                  tags=["web"]))
+    assert fake_db.audits == [("Ada", "Edited host web-01")]
+
+    fake_db.updates.clear()
+    _host_with(monkeypatch)                                 # nothing recorded yet
+    asyncio.run(host_actions.edit(WHO, 1, address="10.0.0.9", known_hosts=f"10.0.0.9 {ED}"))
+    assert [u for u in fake_db.updates if "ssh_known_hosts" in u[0]][-1][1] == ([ED], 1)
+
+
+def test_an_admin_can_still_clear_and_move(fake_db, monkeypatch):
+    _host_with(monkeypatch, ssh_host_key="pinned on first use")
+    asyncio.run(host_actions.edit(ADMIN, 1, address="10.0.0.9", known_hosts=""))
+    assert [u for u in fake_db.updates if "ssh_known_hosts" in u[0]][-1][1] == ([], 1)

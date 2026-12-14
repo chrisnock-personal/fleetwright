@@ -268,6 +268,9 @@ copy of `pkgops.py` and uses no sudo.
   first-use trust, paste `ssh-keyscan` output when adding a host (or on its
   page): every pasted `ssh-ed25519`/`ssh-rsa` key is then checked on every
   connection. *Forget host keys* clears both kinds after a deliberate rebuild.
+  Like it, replacing or clearing recorded keys, or changing the address or port
+  of a host that has them, needs an admin; operators can still record keys for a
+  host that has none.
 - **Secrets**: SSH private keys, notification secrets and the HTTPS private key
   are encrypted (Fernet, or a key-encrypted PEM for HTTPS, both from
   `FLEETWRIGHT_SECRET_KEY`). New HTTPS keys are encrypted before they are
