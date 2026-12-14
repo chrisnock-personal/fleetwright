@@ -79,7 +79,8 @@ otherwise.
   enrolment token can't take over an existing host: a reinstall keeps its host
   only by sending the agent token it already holds (from
   `/etc/fleetwright-agent`), or after an admin uses *Allow re-enrolment* on the
-  host's page. Otherwise it is enrolled as a new host.
+  host's page. That window stays open 24 hours, and the host's page shows when
+  it closes. Otherwise it is enrolled as a new host.
 - **Selections**: everything; chosen kinds (security with a minimum
   severity, kernel, bug fixes, enhancements) plus include/exclude patterns;
   or specific packages pinned to the version seen when they were picked.
@@ -259,6 +260,13 @@ copy of `pkgops.py` and uses no sudo.
   example `172.18.0.1`) and set `FLEETWRIGHT_TRUSTED_PROXIES` to it. Until you
   do, the startup log warns that forwarded addresses are being ignored.
   Sign-in failures are also limited per account across all addresses (20 in 15 minutes).
+  **Sole-admin recovery:** when the only admin is locked out, clear the lockout
+  from the host, where the web app runs:
+  `docker compose exec web python -m fleetwright.unlock admin@example.com`
+  (without compose, run `python -m fleetwright.unlock admin@example.com` with the
+  web app's environment). It forgets the failed sign-ins for that email from every
+  address and changes no limit or password. A lost password still needs a setup
+  link from another admin.
   Session cookies are HTTPS-only whenever TLS is on.
 - **Agents verify the server during the TLS handshake**, before sending their
   token. The install command pins the server's public key

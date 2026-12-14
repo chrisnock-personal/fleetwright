@@ -183,7 +183,8 @@ async def login(request: Request):
     key = f"{request.client.host if request.client else ''}|{email}"
     account_key = f"*|{email}"   # no address is "*", so this never collides with a per-address key
     if await _throttled(key) or await _throttled(account_key, ACCOUNT_FAILURE_LIMIT):
-        error = "Too many attempts. Wait 15 minutes, or ask an admin for a setup link."
+        error = ("Too many attempts. Wait 15 minutes, or ask an admin for a setup link. "
+                     "If you are the only admin, see Sole-admin recovery in the README.")
     else:
         row = await db.fetchone("SELECT id, password_hash, session_version FROM users WHERE email = %s", email)
         if security.check_password(row["password_hash"] if row else None, str(form.get("password", ""))) and row:

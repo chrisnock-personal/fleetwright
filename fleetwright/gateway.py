@@ -159,13 +159,14 @@ class EnrollIn(BaseModel):
 def proves_host(host: dict, agent_token: str) -> bool:
     """May this enrolment take over an existing agent host? Only with that host's own
     agent token, or when an admin has cleared the token to allow a fresh enrolment
-    (Allow re-enrolment). An enrolment token alone is not enough: it is shared by every
+    (Allow re-enrolment, while its window is open: an expired window is no window).
+    An enrolment token alone is not enough: it is shared by every
     host it installed, and the facts that match a host (instance id, machine id,
     hostname) can be read or copied, so anyone holding one could otherwise re-key a
     host and take over its tasks."""
     stored = host.get("agent_token_hash")
     if not stored:
-        return True
+        return bool(host.get("reenrol_open"))
     return bool(agent_token) and hmac.compare_digest(security.token_hash(agent_token), stored)
 
 
@@ -206,7 +207,8 @@ async def enroll(request: Request):
         # Look up both ids: a reinstall keeps its instance id even if its machine
         # id changed, and an old agent has no instance id to look up.
         candidates = await db.fetch(
-            """SELECT id, name, hostname, boot_id, agent_connected, instance_id, agent_token_hash FROM hosts
+            """SELECT id, name, hostname, boot_id, agent_connected, instance_id, agent_token_hash,
+                     (reenrol_until IS NOT NULL AND reenrol_until > NOW()) AS reenrol_open FROM hosts
                 WHERE mode = 'agent' AND ((%s <> '' AND machine_id = %s)
                                           OR (%s <> '' AND instance_id = %s))
                 ORDER BY id""", machine_id, machine_id, instance, instance)
@@ -220,7 +222,9 @@ async def enroll(request: Request):
         name = reuse["name"]
     else:
         taken = await db.fetchone(
-            "SELECT id, mode, machine_id, instance_id, agent_token_hash FROM hosts WHERE name = %s", name)
+            """SELECT id, mode, machine_id, instance_id, agent_token_hash,
+                      (reenrol_until IS NOT NULL AND reenrol_until > NOW()) AS reenrol_open
+                 FROM hosts WHERE name = %s""", name)
         # By name only for an agent host enrolled before machine ids were recorded; a
         # different machine that happens to share a hostname mustn't take a host over,
         # nor may a different installation with the same name.
@@ -236,7 +240,7 @@ async def enroll(request: Request):
     if reuse:
         host_id = reuse["id"]
         await db.execute("""UPDATE hosts SET agent_token_hash = %s, agent_tls_pin = %s,
-                                             instance_id = COALESCE(%s, instance_id)
+                                             instance_id = COALESCE(%s, instance_id), reenrol_until = NULL
                             WHERE id = %s""",
                          security.token_hash(agent_token), pin or None, instance or None, host_id)
         what = f"Re-enrolled agent on {name}"
