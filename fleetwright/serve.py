@@ -38,9 +38,18 @@ async def redirect_app(scope, receive, send):
     await send({"type": "http.response.body", "body": b""})
 
 
+def server_options() -> dict:
+    """How uvicorn finds the client's address. Forwarded headers count only from the
+    proxies in FLEETWRIGHT_TRUSTED_PROXIES; from anyone else they are ignored, so the
+    sign-in throttle and the address recorded for an agent see the real peer."""
+    if not config.TRUSTED_PROXIES:
+        return {"proxy_headers": False}
+    return {"proxy_headers": True, "forwarded_allow_ips": list(config.TRUSTED_PROXIES)}
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    common = dict(proxy_headers=True, forwarded_allow_ips="*", log_level="info", ws_max_size=2**24)
+    common = dict(server_options(), log_level="info", ws_max_size=2**24)
     if not config.TLS_ON:
         log.warning("FLEETWRIGHT_TLS=off: serving plain HTTP on 8080. Put a TLS proxy in front.")
         await uvicorn.Server(uvicorn.Config("fleetwright.web:app", host="0.0.0.0", port=8080, **common)).serve()

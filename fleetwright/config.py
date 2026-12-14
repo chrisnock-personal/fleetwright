@@ -68,6 +68,20 @@ TLS_NAMES = os.getenv("FLEETWRIGHT_TLS_NAMES", "")
 # The address agents and install commands use to reach this server.
 PUBLIC_URL = os.getenv("FLEETWRIGHT_PUBLIC_URL",
                        "https://127.0.0.1:8443" if TLS_ON else "http://127.0.0.1:8080").rstrip("/")
+
+
+def trusted_proxies(value: str | None, tls_on: bool) -> list[str]:
+    """The addresses (IPs or networks) whose X-Forwarded-For and X-Forwarded-Proto are
+    believed. Anyone else's are ignored: otherwise a client could claim any address and
+    get a fresh sign-in throttle for each guess. Unset, FleetWright trusts nobody while
+    it serves HTTPS itself, and only 127.0.0.1 with FLEETWRIGHT_TLS=off. "*" trusts
+    every client, which is safe only if nothing but the proxy can reach FleetWright."""
+    if value is None:
+        value = "" if tls_on else "127.0.0.1"
+    return [p.strip() for p in value.split(",") if p.strip()]
+
+
+TRUSTED_PROXIES = trusted_proxies(os.getenv("FLEETWRIGHT_TRUSTED_PROXIES"), TLS_ON)
 # Session cookies over HTTPS only: on whenever FleetWright serves HTTPS, or a proxy in front does.
 SECURE_COOKIES = os.getenv("FLEETWRIGHT_SECURE_COOKIES", "true" if TLS_ON else "false").lower() \
     in ("1", "true", "yes")

@@ -41,6 +41,9 @@ OPEN_PATHS = ("/login", "/setup", "/welcome/", "/static/", "/agent/", "/agentles
               "/api/v1/", "/healthz")
 SETUP_CODE_KEY = "setup_code"
 FAILURE_LIMIT, FAILURE_WINDOW = 5, 15 * 60
+# Failures for one email from every address together: a guesser spreading attempts over
+# many addresses is still stopped, while one person's typos stay well under it.
+ACCOUNT_FAILURE_LIMIT = 20
 
 
 @asynccontextmanager
@@ -141,12 +144,12 @@ def _sign_in(request: Request, user_id: int) -> None:
         request.session["csrf"] = csrf
 
 
-async def _throttled(key: str) -> bool:
+async def _throttled(key: str, limit: int = FAILURE_LIMIT) -> bool:
     """Recent failed sign-ins for this address/email, shared by every web process."""
     row = await db.fetchone(
         """SELECT COUNT(*) >= %s AS blocked FROM sign_in_failures
                   WHERE key = %s AND at > NOW() - make_interval(secs => %s)""",
-        FAILURE_LIMIT, key, FAILURE_WINDOW)
+        limit, key, FAILURE_WINDOW)
     return bool(row["blocked"])
 
 
@@ -174,16 +177,19 @@ async def login(request: Request):
     email = str(form.get("email", "")).strip().lower()
     nxt = _safe_next(form.get("next"))
     key = f"{request.client.host if request.client else ''}|{email}"
-    if await _throttled(key):
+    account_key = f"*|{email}"   # no address is "*", so this never collides with a per-address key
+    if await _throttled(key) or await _throttled(account_key, ACCOUNT_FAILURE_LIMIT):
         error = "Too many attempts. Wait 15 minutes, or ask an admin for a setup link."
     else:
         row = await db.fetchone("SELECT id, password_hash FROM users WHERE email = %s", email)
         if security.check_password(row["password_hash"] if row else None, str(form.get("password", ""))) and row:
             await _clear_failures(key)
+            await _clear_failures(account_key)
             await db.execute("UPDATE users SET last_login = NOW() WHERE id = %s", row["id"])
             _sign_in(request, row["id"])
             return redirect(nxt)
         await _record_failure(key)
+        await _record_failure(account_key)
         error = "That email and password don't match an account."
     return render(request, "login.html", email=email, next=nxt, error=error, http_status=401)
 

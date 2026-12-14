@@ -23,7 +23,7 @@ class FakeDB:
         self.statements.append((sql, args))
         if "COUNT(*) >=" in sql:
             key, window = args[1], args[2]
-            assert args[0] == web.FAILURE_LIMIT
+            assert args[0] in (web.FAILURE_LIMIT, web.ACCOUNT_FAILURE_LIMIT)
             assert window == web.FAILURE_WINDOW
             return {"blocked": len([at for at, k in self.failures if k == key and at > -window]) >= args[0]}
         if "SELECT value FROM settings" in sql:
