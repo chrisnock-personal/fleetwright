@@ -47,11 +47,23 @@ def server_options() -> dict:
     return {"proxy_headers": True, "forwarded_allow_ips": list(config.TRUSTED_PROXIES)}
 
 
+def proxy_hint() -> str:
+    """Startup note for plain-HTTP mode. Behind Docker, a proxy on the host usually
+    connects from the bridge gateway, not 127.0.0.1, so its forwarded addresses are
+    ignored and every client shares one address for the sign-in throttle. Say so."""
+    trusted = ", ".join(config.TRUSTED_PROXIES) or "no address"
+    return (f"Forwarded client addresses are believed only from {trusted}. If a proxy reaches "
+            "FleetWright from another address (a Docker bridge gateway, for example), set "
+            "FLEETWRIGHT_TRUSTED_PROXIES to that address, or every client shares one address "
+            "for the sign-in throttle.")
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     common = dict(server_options(), log_level="info", ws_max_size=2**24)
     if not config.TLS_ON:
-        log.warning("FLEETWRIGHT_TLS=off: serving plain HTTP on 8080. Put a TLS proxy in front.")
+        log.warning("FLEETWRIGHT_TLS=off: serving plain HTTP on 8080. Put a TLS proxy in front. %s",
+                    proxy_hint())
         await uvicorn.Server(uvicorn.Config("fleetwright.web:app", host="0.0.0.0", port=8080, **common)).serve()
         return
     problem = security.secret_key_problem()

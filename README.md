@@ -252,6 +252,12 @@ copy of `pkgops.py` and uses no sudo.
   set `FLEETWRIGHT_TRUSTED_PROXIES` to that proxy's address so its
   `X-Forwarded-For` is believed. No one else's is (with HTTPS on, no one's by
   default), so a client can't pick its own address to dodge the sign-in throttle.
+  With `FLEETWRIGHT_TLS=off` the default is `127.0.0.1`, so a proxy on the same
+  host works as is. In the bundled compose setup, a proxy on the Docker host
+  usually connects from the bridge gateway instead. Find that address with
+  `docker network inspect <project>_default` (the `Gateway` under `IPAM`, for
+  example `172.18.0.1`) and set `FLEETWRIGHT_TRUSTED_PROXIES` to it. Until you
+  do, the startup log warns that forwarded addresses are being ignored.
   Sign-in failures are also limited per account across all addresses (20 in 15 minutes).
   Session cookies are HTTPS-only whenever TLS is on.
 - **Agents verify the server during the TLS handshake**, before sending their
