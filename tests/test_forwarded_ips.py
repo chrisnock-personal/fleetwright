@@ -123,3 +123,15 @@ def test_one_address_is_still_limited_after_five_failures(sign_in):
         attempt("198.51.100.1")
     assert "Too many attempts" in attempt("198.51.100.1")
     assert len(checked) == web.FAILURE_LIMIT
+
+
+def test_plain_http_startup_note_names_the_trusted_proxies_and_the_fix(monkeypatch):
+    """Review follow-up (#86): with the default 127.0.0.1, a proxy on the Docker bridge
+    gateway is silently ignored. The plain-HTTP startup note must name the trusted
+    addresses and point at FLEETWRIGHT_TRUSTED_PROXIES."""
+    monkeypatch.setattr(config, "TRUSTED_PROXIES", config.trusted_proxies(None, tls_on=False))
+    note = serve.proxy_hint()
+    assert "127.0.0.1" in note
+    assert "FLEETWRIGHT_TRUSTED_PROXIES" in note
+    monkeypatch.setattr(config, "TRUSTED_PROXIES", [])
+    assert "no address" in serve.proxy_hint()
