@@ -290,6 +290,9 @@ copy of `pkgops.py` and uses no sudo.
   from the log; others get single-use setup links. Roles: admin, operator,
   viewer, checked in one place for the pages and the API alike. Every change
   is in the audit log.
+- **Sessions** last 14 days. Signing out ends all of that person's sessions on
+  every browser, and so do a new setup link (a reset) and setting a password
+  from one. API tokens are separate: revoke those on their own.
 - **API tokens** act with their person's role or a lower one, can expire and
   be revoked, and are rate-limited. The API accepts only tokens, never the
   session cookie, so other sites can't use a signed-in browser.

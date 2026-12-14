@@ -299,13 +299,16 @@ async def set_role(who: Principal, user_id: int, role: str) -> dict:
 
 @action("users.setup_link", "admin")
 async def setup_link(who: Principal, user_id: int) -> dict:
-    """A new single-use setup link for someone (to set or reset their password)."""
+    """A new single-use setup link for someone (to set or reset their password). Signs them out everywhere."""
     target = await _user(user_id)
     token = security.new_token()
-    await db.execute("UPDATE users SET setup_token = %s, setup_expires = %s WHERE id = %s",
+    # A reset link ends the person's current sessions at once: when an account is
+    # compromised, the intruder is out before the new password is even chosen.
+    await db.execute("""UPDATE users SET setup_token = %s, setup_expires = %s,
+                                         session_version = session_version + 1 WHERE id = %s""",
                      security.token_hash(token), datetime.now(timezone.utc) + timedelta(hours=SETUP_LINK_HOURS),
                      user_id)
-    await db.audit(who.actor, f"Created a setup link for {target['name']}")
+    await db.audit(who.actor, f"Created a setup link for {target['name']} (their sessions are signed out)")
     return {"name": target["name"], "token": token, "setup_link": _setup_link(token)}
 
 

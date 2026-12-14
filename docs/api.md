@@ -183,7 +183,7 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `GET /users` | Admin | Everyone with an account, their role and last sign-in. |
 | `POST /users` | Admin | Add someone; returns a single-use setup link (valid 72 hours) for them to choose a password. |
 | `PATCH /users/{user_id}` | Admin | Change someone's role. There's always at least one admin. |
-| `POST /users/{user_id}/setup-link` | Admin | A new single-use setup link for someone (to set or reset their password). |
+| `POST /users/{user_id}/setup-link` | Admin | A new single-use setup link for someone (to set or reset their password). Signs them out everywhere. |
 | `DELETE /users/{user_id}` | Admin | Remove someone's account (and their API tokens). |
 
 ### Notifications
