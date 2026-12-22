@@ -15,8 +15,12 @@
   {% endfor %}
 </div>
 <div class="factline" style="margin-top:20px">
-  <span>Done <b>{{ totals.ok }}</b></span><span>Failed <b class="{{ 'tone-bad' if totals.failed }}">{{ totals.failed }}</b></span>
-  <span>Running <b>{{ totals.running }}</b></span><span>Waiting <b>{{ totals.waiting + totals.queued }}</b></span>
+  {# The four counters filter the host list. Click again to clear. #}
+  {% set base = '/runs/' ~ run.id ~ '/live?batch=' ~ batch %}
+  <a class="{{ 'on' if status_filter == 'done' }}" href="{{ base ~ ('' if status_filter == 'done' else '&status=done') }}" aria-pressed="{{ 'true' if status_filter == 'done' else 'false' }}">Done <b>{{ totals.ok }}</b></a>
+  <a class="{{ 'on' if status_filter == 'failed' }}" href="{{ base ~ ('' if status_filter == 'failed' else '&status=failed') }}" aria-pressed="{{ 'true' if status_filter == 'failed' else 'false' }}">Failed <b class="{{ 'tone-bad' if totals.failed }}">{{ totals.failed }}</b></a>
+  <a class="{{ 'on' if status_filter == 'running' }}" href="{{ base ~ ('' if status_filter == 'running' else '&status=running') }}" aria-pressed="{{ 'true' if status_filter == 'running' else 'false' }}">Running <b>{{ totals.running }}</b></a>
+  <a class="{{ 'on' if status_filter == 'waiting' }}" href="{{ base ~ ('' if status_filter == 'waiting' else '&status=waiting') }}" aria-pressed="{{ 'true' if status_filter == 'waiting' else 'false' }}">Waiting <b>{{ totals.waiting + totals.queued }}</b></a>
   {% if totals.skipped %}<span>Skipped <b>{{ totals.skipped }}</b></span>{% endif %}
   <span>Packages changed <b>{{ pkg_total|num }}</b></span>
 </div>
