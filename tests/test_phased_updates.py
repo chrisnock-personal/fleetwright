@@ -87,6 +87,8 @@ def test_op_scan_reports_phased_without_counting_them(monkeypatch):
     monkeypatch.setattr(pkgops, "apt_reboot_required", lambda: False)
     monkeypatch.setattr(pkgops, "apt_holds", lambda: [])
     monkeypatch.setattr(pkgops, "auto_updates", lambda fam: [])
+    # snap_scan would read the fake apt output as snap data and add two pending entries.
+    monkeypatch.setattr(pkgops, "snap_scan", lambda *a, **k: {"pending": []})
 
     result = pkgops.op_scan(logs.append, refresh=False)
     assert result["phased_updates"] == ["curl", "libnss3"]
