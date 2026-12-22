@@ -2,8 +2,7 @@
 the refresh keeps the filter, and only the matching hosts are listed. Database calls are replaced with fakes."""
 from fastapi import FastAPI
 import asyncio
-
-import httpx
+from types import SimpleNamespace
 
 from fleetwright import db
 from fleetwright.actions import runs as run_actions
@@ -57,10 +56,26 @@ def _page(monkeypatch):
 
 
 def get(app, path):
+    """Call the ASGI app directly, so no HTTP client package is needed in CI."""
+    path, _, query = path.partition("?")
+
     async def go():
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            return await client.get(path)
+        messages = []
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+                 "scheme": "http", "path": path, "raw_path": path.encode(), "root_path": "",
+                 "query_string": query.encode(), "headers": [(b"host", b"testserver")],
+                 "server": ("testserver", 80), "client": ("testclient", 50000)}
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            messages.append(message)
+
+        await app(scope, receive, send)
+        status = next(m["status"] for m in messages if m["type"] == "http.response.start")
+        body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
+        return SimpleNamespace(status_code=status, text=body.decode())
     return asyncio.run(go())
 
 
