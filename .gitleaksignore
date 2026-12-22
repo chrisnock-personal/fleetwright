@@ -1,3 +1,5 @@
 # Findings gitleaks reports that aren't secrets. Each is commit:file:rule:line.
 # A test's placeholder that looked like a private key (it was never one); replaced, but the commit stays in history (#32).
 784389af880558dd9b52f1619471759275f014d6:tests/test_logic.py:private-key:218
+# A test's placeholder: the header line of a private key with no key body. Not a secret (checked; see PR).
+c38656f6dae81cb4f3578a4b922752916f1fde7d:tests/test_logic.py:private-key:218
