@@ -2,7 +2,7 @@
 <div class="batches">
   {% for b in batches %}
   {% set done_pct = ((b.ok + b.failed + b.skipped) * 100 / (b.n or 1))|round(1) %}
-  <a class="card batch {{ 'cur' if b.batch == batch }}" href="/runs/{{ run.id }}?batch={{ b.batch }}">
+  <a class="card batch {{ 'cur' if b.batch == batch }}" href="/runs/{{ run.id }}?batch={{ b.batch }}{% if status_filter %}&status={{ status_filter }}{% endif %}">
     <div class="row"><strong>{{ batch_label(b.batch) }}</strong>
       {% if b.running or b.queued %}<span class="badge info">Running</span>
       {% elif b.waiting == b.n %}<span class="badge muted">Waiting</span>
@@ -15,8 +15,12 @@
   {% endfor %}
 </div>
 <div class="factline" style="margin-top:20px">
-  <span>Done <b>{{ totals.ok }}</b></span><span>Failed <b class="{{ 'tone-bad' if totals.failed }}">{{ totals.failed }}</b></span>
-  <span>Running <b>{{ totals.running }}</b></span><span>Waiting <b>{{ totals.waiting + totals.queued }}</b></span>
+  {# The four counters filter the host list. Click again to clear. #}
+  {% set base = '/runs/' ~ run.id ~ '?batch=' ~ batch %}
+  <a class="{{ 'on' if status_filter == 'done' }}" href="{{ base ~ ('' if status_filter == 'done' else '&status=done') }}" aria-pressed="{{ 'true' if status_filter == 'done' else 'false' }}">Done <b>{{ totals.ok }}</b></a>
+  <a class="{{ 'on' if status_filter == 'failed' }}" href="{{ base ~ ('' if status_filter == 'failed' else '&status=failed') }}" aria-pressed="{{ 'true' if status_filter == 'failed' else 'false' }}">Failed <b class="{{ 'tone-bad' if totals.failed }}">{{ totals.failed }}</b></a>
+  <a class="{{ 'on' if status_filter == 'running' }}" href="{{ base ~ ('' if status_filter == 'running' else '&status=running') }}" aria-pressed="{{ 'true' if status_filter == 'running' else 'false' }}">Running <b>{{ totals.running }}</b></a>
+  <a class="{{ 'on' if status_filter == 'waiting' }}" href="{{ base ~ ('' if status_filter == 'waiting' else '&status=waiting') }}" aria-pressed="{{ 'true' if status_filter == 'waiting' else 'false' }}">Waiting <b>{{ totals.waiting + totals.queued }}</b></a>
   {% if totals.skipped %}<span>Skipped <b>{{ totals.skipped }}</b></span>{% endif %}
   <span>Packages changed <b>{{ pkg_total|num }}</b></span>
 </div>
@@ -25,7 +29,7 @@
     <div class="panel-head"><h2>{{ batch_label(batch) }}</h2><span class="hint">{{ tasks|length }} host{{ '' if tasks|length == 1 else 's' }}</span></div>
     <div>
       {% for t in tasks %}
-      <a class="hrow {{ 'sel' if task and t.id == task.id }}" href="/runs/{{ run.id }}?task={{ t.id }}&batch={{ batch }}">
+      <a class="hrow {{ 'sel' if task and t.id == task.id }}" href="/runs/{{ run.id }}?task={{ t.id }}&batch={{ batch }}{% if status_filter %}&status={{ status_filter }}{% endif %}">
         <div><span class="n">{{ t.name }}</span><span class="d">{{ t.detail or ('waiting for its batch' if t.status == 'waiting' else ('queued' if t.status == 'queued' else '')) }}{% if t.changed and not t.detail %} · {{ t.changed }} changed{% endif %}</span></div>
         <span class="badge {{ t.status|tone }}">{{ 'Rebooting' if t.detail == 'rebooting' and t.status == 'running' else t.status|label }}</span>
       </a>

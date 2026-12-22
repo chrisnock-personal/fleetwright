@@ -22,7 +22,17 @@ async def run_list(request: Request, page: int = 1):
     return render(request, "runs.html", runs=rows[:per], page=page, more=len(rows) > per)
 
 
-async def _run_state(request: Request, run_id: int, task_id: Optional[int], batch: Optional[int]) -> dict:
+# The run page's counters filter the host list by these statuses ("waiting" includes "queued").
+FILTER_STATUSES = {"done": ("done",), "failed": ("failed",), "running": ("running",), "waiting": ("waiting", "queued")}
+
+
+def filter_tasks(tasks: list, status: Optional[str]) -> list:
+    wanted = FILTER_STATUSES.get(status or "")
+    return list(tasks) if wanted is None else [t for t in tasks if t["status"] in wanted]
+
+
+async def _run_state(request: Request, run_id: int, task_id: Optional[int], batch: Optional[int],
+                     status: Optional[str] = None) -> dict:
     run = await run_actions.get_run(who(request), run_id)   # the role check, and 404
     batches = await db.fetch("""SELECT batch, COUNT(*) AS n,
                                        COUNT(*) FILTER (WHERE status = 'done') AS ok,
@@ -43,6 +53,8 @@ async def _run_state(request: Request, run_id: int, task_id: Optional[int], batc
                                      (SELECT COUNT(*) FROM package_changes c WHERE c.task_id = t.id) AS changed
                                 FROM tasks t JOIN hosts h ON h.id = t.host_id
                                WHERE t.run_id = %s AND t.batch = %s ORDER BY h.name""", run_id, batch)
+    status_filter = status if status in FILTER_STATUSES else None
+    tasks = filter_tasks(tasks, status_filter)
     if task_id is None:
         running = [t for t in tasks if t["status"] == "running"]
         pick = running[0] if running else (next((t for t in tasks if t["status"] == "failed"), None)
@@ -55,6 +67,7 @@ async def _run_state(request: Request, run_id: int, task_id: Optional[int], batc
     pkg_total = await db.fetchval("""SELECT COUNT(*) FROM package_changes c JOIN tasks t ON t.id = c.task_id
                                       WHERE t.run_id = %s""", run_id)
     return {"run": run, "batches": batches, "totals": totals, "batch": batch, "tasks": tasks, "task": task,
+            "status_filter": status_filter,
             "changes": changes, "pkg_total": pkg_total, "batch_label": _batch_label(run, batches)}
 
 
@@ -71,14 +84,16 @@ def _int_or_none(value: Optional[str]) -> Optional[int]:
 
 
 @router.get("/runs/{run_id}", response_class=HTMLResponse)
-async def run_page(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None):
-    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch))
+async def run_page(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None,
+                   status: Optional[str] = None):
+    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch), status)
     return render(request, "run.html", target=await _target_text(state["run"]), **state)
 
 
 @router.get("/runs/{run_id}/live", response_class=HTMLResponse)
-async def run_live(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None):
-    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch))
+async def run_live(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None,
+                   status: Optional[str] = None):
+    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch), status)
     return render(request, "run_live.html", **state)
 
 
