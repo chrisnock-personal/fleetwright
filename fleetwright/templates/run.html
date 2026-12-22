@@ -30,7 +30,7 @@
     </form>
     {% endif %}
   </div>
-  <div id="live" data-live="{{ '1' if run.status in ('running', 'paused') else '0' }}" data-src="/runs/{{ run.id }}/live?task={{ task.id if task else '' }}&batch={{ batch }}">
+  <div id="live" data-live="{{ '1' if run.status in ('running', 'paused') else '0' }}" data-src="/runs/{{ run.id }}/live?task={{ task.id if task else '' }}&batch={{ batch }}{% if status_filter %}&status={{ status_filter }}{% endif %}">
     {% include "run_live.html" %}
   </div>
 </main>

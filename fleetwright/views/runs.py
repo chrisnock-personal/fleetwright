@@ -84,8 +84,9 @@ def _int_or_none(value: Optional[str]) -> Optional[int]:
 
 
 @router.get("/runs/{run_id}", response_class=HTMLResponse)
-async def run_page(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None):
-    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch))
+async def run_page(request: Request, run_id: int, task: Optional[str] = None, batch: Optional[str] = None,
+                   status: Optional[str] = None):
+    state = await _run_state(request, run_id, _int_or_none(task), _int_or_none(batch), status)
     return render(request, "run.html", target=await _target_text(state["run"]), **state)
 
 
