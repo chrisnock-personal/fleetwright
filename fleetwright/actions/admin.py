@@ -345,9 +345,10 @@ async def list_channels(who: Principal) -> dict:
 
 
 def destination_moved(kind: str, old_cfg: dict, new_cfg: dict) -> bool:
-    """True when a channel now sends to another address: its SMTP host, or its URL."""
-    key = "host" if kind == "email" else "url"
-    return str(old_cfg.get(key) or "").strip() != str(new_cfg.get(key) or "").strip()
+    """True when a channel now sends to another place or in another way: its SMTP
+    server, port or security, or its URL. The stored password is then not kept."""
+    keys = ("host", "port", "security") if kind == "email" else ("url",)
+    return any(str(old_cfg.get(k) or "").strip() != str(new_cfg.get(k) or "").strip() for k in keys)
 
 
 def channel_config(kind: str, cfg: dict) -> dict:
@@ -394,13 +395,16 @@ async def save_channel(who: Principal, *, name: str, events: list[str], config: 
         errors.append("Tick at least one thing to be told about.")
     if errors:
         raise invalid(errors)
+    removed = ""  # why a stored secret was dropped: "" (not dropped), "destination" or "cleared"
     if secret:
         secret_enc = security.encrypt(secret)
     elif old and not clear_secret and not destination_moved(kind, old.get("config") or {}, cfg):
         secret_enc = old["secret_enc"]
     else:
-        # A new secret is required when the address changes: the stored one is not sent there.
+        # A new secret is required when the destination changes: the stored one is not sent there.
         secret_enc = None
+        if old and old.get("secret_enc"):
+            removed = "cleared" if clear_secret else "destination"
     try:
         if old:
             await db.execute("""UPDATE notify_channels SET name = %s, config = %s, secret_enc = %s, events = %s
@@ -415,7 +419,7 @@ async def save_channel(who: Principal, *, name: str, events: list[str], config: 
         if "unique" in str(e).lower():
             raise invalid(f"There's already a channel called {name}.") from e
         raise
-    return {"channel_id": channel_id}
+    return {"channel_id": channel_id, "secret_removed": removed}
 
 
 async def _channel(cid: int) -> dict:

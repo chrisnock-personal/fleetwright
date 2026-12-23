@@ -1,0 +1,107 @@
+"""Test-only server for the notifications browser tests.
+
+Runs the real FleetWright pages and actions, with the database replaced by an
+in-memory store holding sample data (no Postgres, no real mail or webhook).
+It also adds `/__test/` routes that sign in as a sample admin and reset the data.
+Not used in production: nothing imports this module except the browser tests.
+
+    python3 tests/browser/notifications_server.py 8765
+"""
+
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from fastapi import Request  # noqa: E402
+from starlette.responses import RedirectResponse  # noqa: E402
+
+from fleetwright import db, notify, security, web  # noqa: E402
+
+EVENT = next(iter(notify.EVENTS))
+ADMIN = {"id": 1, "email": "admin@example.net", "name": "Ada Example", "role": "admin", "session_version": 0}
+
+
+def sample_channels():
+    return [
+        {"id": 1, "name": "Ops email", "kind": "email", "enabled": True, "events": [EVENT],
+         "config": {"host": "smtp.example.net", "port": "587", "security": "starttls", "username": "alerts",
+                    "from": "fleetwright@example.net", "to": "ops@example.net"},
+         "secret_enc": "enc-sample", "last_error": None, "last_sent_at": None},
+        {"id": 2, "name": "Chat webhook", "kind": "webhook", "enabled": True, "events": [EVENT],
+         "config": {"url": "https://hooks.example.net/fleetwright"},
+         "secret_enc": None, "last_error": None, "last_sent_at": None},
+    ]
+
+
+STORE = {"channels": sample_channels()}
+
+
+def reset():
+    STORE["channels"] = sample_channels()
+
+
+async def fetchval(sql, *args):
+    if "EXISTS (SELECT 1 FROM users)" in sql or "SELECT COUNT(*) FROM users" in sql:
+        return True
+    return None  # e.g. the unreachable-wait setting: use the default
+
+
+async def fetchone(sql, *args):
+    if "FROM users WHERE id" in sql:
+        return dict(ADMIN)
+    if "FROM notify_channels WHERE id" in sql:
+        return next((dict(c) for c in STORE["channels"] if c["id"] == args[0]), None)
+    return None
+
+
+async def fetch(sql, *args):
+    if "FROM notify_channels c" in sql:
+        return [{**c, "has_secret": c["secret_enc"] is not None, "queued": 0} for c in STORE["channels"]]
+    return []
+
+
+async def execute(sql, *args):
+    if sql.lstrip().startswith("UPDATE notify_channels"):
+        name, cfg, secret_enc, events, channel_id = args
+        for c in STORE["channels"]:
+            if c["id"] == channel_id:
+                c.update(name=name, config=cfg.obj, secret_enc=secret_enc, events=events)
+                return 1
+    return 0
+
+
+async def audit(*args, **kwargs):
+    return None
+
+
+@asynccontextmanager
+async def _no_lifespan(_app):
+    yield
+
+
+def install():
+    web.app.router.lifespan_context = _no_lifespan
+    db.fetchval, db.fetchone, db.fetch, db.execute, db.audit = fetchval, fetchone, fetch, execute, audit
+    security.encrypt = lambda value: f"enc-{value}"
+    web.OPEN_PATHS = tuple(web.OPEN_PATHS) + ("/__test/",)
+
+    @web.app.get("/__test/sign-in")
+    async def sign_in(request: Request):
+        request.session["uid"] = ADMIN["id"]
+        request.session["sv"] = ADMIN["session_version"]
+        return RedirectResponse("/settings/notifications", status_code=303)
+
+    @web.app.get("/__test/reset")
+    async def reset_route():
+        reset()
+        return RedirectResponse("/login", status_code=303)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    install()
+    uvicorn.run(web.app, host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 8765)

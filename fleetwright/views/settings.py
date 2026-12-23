@@ -156,7 +156,12 @@ async def channel_save(request: Request):
         secret=str(form.get("secret", "")) or None, clear_secret=bool(form.get("clear_secret")),
         channel_id=_id(form.get("id"))), back)
     if r:
-        flash(request, "Saved. Use “Send test” to check it.")
+        if r.get("secret_removed") == "destination":
+            flash(request, "Saved. The stored password was removed because the server, port, security or address changed. Enter it again, then use “Send test”.", "bad")
+        elif r.get("secret_removed") == "cleared":
+            flash(request, "Saved. The stored password was removed.")
+        else:
+            flash(request, "Saved. Use “Send test” to check it.")
     return bounce or redirect(back)
 
 

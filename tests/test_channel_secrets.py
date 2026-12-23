@@ -100,3 +100,42 @@ def test_email_change_that_keeps_the_host_keeps_the_secret(db):
                                                   "from": "a@example.net", "to": "c@example.net"},
         channel_id=3))
     assert _stored_secret(db) == "enc-old"
+
+
+EMAIL_CFG = {"host": "smtp.example.net", "port": "587", "security": "starttls",
+             "username": "alerts", "from": "a@example.net", "to": "b@example.net"}
+
+
+def _save_email(db, **changes):
+    db["row"] = _old_row(kind="email", config=EMAIL_CFG)
+    cfg = {**EMAIL_CFG, **changes}
+    who = Principal(user_id=1, name="Chris", role="admin")
+    return asyncio.run(admin.save_channel.__wrapped__(
+        who, name="Pager", events=[EVENT], config=cfg, channel_id=3))
+
+
+def test_email_port_change_drops_the_stored_secret(db):
+    _save_email(db, port="465")
+    assert _stored_secret(db) is None
+
+
+def test_email_security_change_drops_the_stored_secret(db):
+    _save_email(db, security="none")
+    assert _stored_secret(db) is None
+
+
+def test_email_security_change_reports_the_destination_reason(db):
+    result = _save_email(db, security="ssl")
+    assert result["secret_removed"] == "destination"
+
+
+def test_clearing_reports_the_cleared_reason(db):
+    db["row"] = _old_row()
+    result = _save(3, OLD_URL, clear_secret=True)
+    assert result["secret_removed"] == "cleared"
+
+
+def test_keeping_the_secret_reports_nothing_removed(db):
+    db["row"] = _old_row()
+    result = _save(3, OLD_URL)
+    assert result["secret_removed"] == ""
