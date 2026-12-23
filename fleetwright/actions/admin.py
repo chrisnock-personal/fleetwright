@@ -344,6 +344,12 @@ async def list_channels(who: Principal) -> dict:
             "unreachable_minutes": int(grace or notify.UNREACHABLE_GRACE_DEFAULT)}
 
 
+def destination_moved(kind: str, old_cfg: dict, new_cfg: dict) -> bool:
+    """True when a channel now sends to another address: its SMTP host, or its URL."""
+    key = "host" if kind == "email" else "url"
+    return str(old_cfg.get(key) or "").strip() != str(new_cfg.get(key) or "").strip()
+
+
 def channel_config(kind: str, cfg: dict) -> dict:
     errors = []
     if kind == "email":
@@ -388,7 +394,13 @@ async def save_channel(who: Principal, *, name: str, events: list[str], config: 
         errors.append("Tick at least one thing to be told about.")
     if errors:
         raise invalid(errors)
-    secret_enc = security.encrypt(secret) if secret else (old["secret_enc"] if old and not clear_secret else None)
+    if secret:
+        secret_enc = security.encrypt(secret)
+    elif old and not clear_secret and not destination_moved(kind, old.get("config") or {}, cfg):
+        secret_enc = old["secret_enc"]
+    else:
+        # A new secret is required when the address changes: the stored one is not sent there.
+        secret_enc = None
     try:
         if old:
             await db.execute("""UPDATE notify_channels SET name = %s, config = %s, secret_enc = %s, events = %s
