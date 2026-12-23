@@ -463,6 +463,19 @@ Limits:
   and holds show as none.
 - Installing the agent (systemd, sudoers) was not tested on the RHEL family.
 
+### Browser tests
+
+The notification pages have browser tests (Playwright, Chromium) that run the
+real pages against sample data with an in-memory store, so no Postgres is needed:
+
+```sh
+pip install -r requirements.lock pytest playwright
+python -m playwright install chromium
+python -m pytest -q tests/browser
+```
+
+They run in CI as the `browser` job in `.github/workflows/ci.yml`.
+
 ## Licence
 
 MIT: see [LICENSE](LICENSE). FleetWright is fully open source.

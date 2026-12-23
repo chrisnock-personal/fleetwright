@@ -24,7 +24,7 @@
   </div>{% endif %}
   <div class="field"><label>{{ {'email': 'SMTP password', 'webhook': 'Signing secret (optional)', 'ntfy': 'Access token (optional)'}.get(kind, 'Password, signing secret or token (optional)') }}</label>
     <input class="input" type="password" name="secret" autocomplete="new-password" placeholder="{{ 'unchanged' if has_secret else '' }}">
-    <span class="help">Stored encrypted.{% if kind in (none, 'webhook') %} A webhook secret signs each body: <code>X-FleetWright-Signature: sha256=&lt;HMAC&gt;</code>.{% endif %}</span>
+    <span class="help">Stored encrypted.{% if kind in (none, 'webhook') %} A webhook secret signs each body: <code>X-FleetWright-Signature: sha256=&lt;HMAC&gt;</code>.{% endif %}{% if has_secret %} Changing the {{ 'SMTP server, port or security' if kind == 'email' else 'URL' }} removes the stored one, so enter it again.{% endif %}</span>
     {% if has_secret %}<label class="check"><input type="checkbox" name="clear_secret" value="1"> Remove the stored one</label>{% endif %}
   </div>
 {% endmacro %}
