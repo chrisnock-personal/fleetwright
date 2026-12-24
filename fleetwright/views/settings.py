@@ -118,9 +118,13 @@ async def agents_update(request: Request):
 @router.post("/settings/agents")
 async def token_add(request: Request):
     form = await form_data(request)
-    r = await admin.create_enroll_token(who(request), str(form.get("label", "")), _id(form.get("group_id")),
-                                        split_words(form.get("tags")), _id(form.get("uses")),
-                                        _id(form.get("days")) or 7)
+    # Uses is passed as typed: admin.checked_uses refuses anything but blank or a whole number of 1+.
+    r, bounce = await attempt(request, admin.create_enroll_token(
+        who(request), str(form.get("label", "")), _id(form.get("group_id")),
+        split_words(form.get("tags")), str(form.get("uses") or ""),
+        _id(form.get("days")) or 7), "/settings/agents")
+    if bounce:
+        return bounce
     request.session["new_enroll"] = {"label": r["label"], "command": r["install_command"]}
     return redirect("/settings/agents")
 

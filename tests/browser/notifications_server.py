@@ -41,17 +41,23 @@ STORE = {"channels": sample_channels()}
 
 def reset():
     STORE["channels"] = sample_channels()
+    STORE.pop("enroll_tokens", None)
 
 
 async def fetchval(sql, *args):
     if "EXISTS (SELECT 1 FROM users)" in sql or "SELECT COUNT(*) FROM users" in sql:
         return True
+    if "INSERT INTO enroll_tokens" in sql:
+        STORE.setdefault("enroll_tokens", []).append(args)
+        return len(STORE["enroll_tokens"])
     return None  # e.g. the unreachable-wait setting: use the default
 
 
 async def fetchone(sql, *args):
     if "FROM users WHERE id" in sql:
         return dict(ADMIN)
+    if "COUNT(*) AS enrolled" in sql:
+        return {"enrolled": 0, "connected": 0, "updatable": 0, "too_old": 0}
     if "FROM notify_channels WHERE id" in sql:
         return next((dict(c) for c in STORE["channels"] if c["id"] == args[0]), None)
     return None
@@ -93,6 +99,16 @@ def install():
         request.session["uid"] = ADMIN["id"]
         request.session["sv"] = ADMIN["session_version"]
         return RedirectResponse("/settings/notifications", status_code=303)
+
+    @web.app.get("/__test/sign-in-agents")
+    async def sign_in_agents(request: Request):
+        request.session["uid"] = ADMIN["id"]
+        request.session["sv"] = ADMIN["session_version"]
+        return RedirectResponse("/settings/agents", status_code=303)
+
+    @web.app.get("/__test/enroll-tokens")
+    async def enroll_tokens_route():
+        return {"count": len(STORE.get("enroll_tokens", []))}
 
     @web.app.get("/__test/reset")
     async def reset_route():
