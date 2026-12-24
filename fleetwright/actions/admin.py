@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -215,16 +216,29 @@ async def agents_status(who: Principal) -> dict:
             "public_url": config.PUBLIC_URL}
 
 
+def checked_uses(uses) -> Optional[int]:
+    """An enrolment token's use limit: None (no limit) when blank, else a whole number of
+    1 or more. Anything else (0, negatives, words, fractions) is refused, never read as no limit."""
+    if uses is None or (isinstance(uses, str) and not uses.strip()):
+        return None
+    if isinstance(uses, str) and re.fullmatch(r"[0-9]+", uses.strip()):
+        uses = int(uses.strip())
+    if isinstance(uses, int) and not isinstance(uses, bool) and uses >= 1:
+        return uses
+    raise invalid("Uses must be a whole number of 1 or more, or blank for no limit.")
+
+
 @action("enroll.create", "admin")
 async def create_enroll_token(who: Principal, label: str = "", group_id: Optional[int] = None,
-                              tags: Optional[list[str]] = None, uses: Optional[int] = None, days: int = 7) -> dict:
+                              tags: Optional[list[str]] = None, uses=None, days: int = 7) -> dict:
     """Create an enrolment token, returned once with the install command to run on each host."""
+    uses = checked_uses(uses)
     token = security.new_token(24)
     label = (label or "").strip() or "enrolment token"
     tid = await db.fetchval(
         """INSERT INTO enroll_tokens (token_hash, label, group_id, tags, uses_left, expires_at, created_by)
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        security.token_hash(token), label, group_id, list(tags or []), uses if uses and uses > 0 else None,
+        security.token_hash(token), label, group_id, list(tags or []), uses,
         datetime.now(timezone.utc) + timedelta(days=max(1, min(int(days or 7), 365))), who.actor)
     await db.audit(who.actor, f"Created enrolment token '{label}'")
     return {"token_id": tid, "label": label, "token": token, "install_command": gateway.install_command(token)}
