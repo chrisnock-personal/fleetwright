@@ -11,7 +11,11 @@ import urllib.request
 
 import pytest
 
-from test_notifications_ui import base_url, playwright_sync  # noqa: F401  (shared server fixture)
+import test_notifications_ui as notifications
+from test_notifications_ui import playwright_sync
+
+# The shared server fixture, bound as a plain name so the tests below can take it as a parameter.
+base_url = notifications.base_url
 
 
 @pytest.fixture
