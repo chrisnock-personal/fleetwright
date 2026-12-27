@@ -87,7 +87,16 @@
               <form method="post" action="/schedules/bookings/{{ b.id }}/action">{{ csrf_field() }}<button class="btn small primary" name="action" value="approve">Approve</button></form>
             {% endif %}
             {% if b.status in ('booked', 'needs_approval') and may('bookings.cancel') %}
-              <form method="post" action="/schedules/bookings/{{ b.id }}/action">{{ csrf_field() }}<button class="btn small" name="action" value="cancel">Cancel</button></form>
+              <details class="inline-confirm">
+                <summary class="link-btn">Cancel</summary>
+                <div class="confirm-box" role="alertdialog" aria-label="Confirm cancel">
+                  <p>Cancel the {{ b.window_start.strftime('%H:%M') }} install for {{ b.title }}?</p>
+                  <div class="row-actions">
+                    <button type="button" class="btn small primary keep">Keep the install</button>
+                    <form method="post" action="/schedules/bookings/{{ b.id }}/action">{{ csrf_field() }}<button class="btn small danger" name="action" value="cancel">Yes, cancel it</button></form>
+                  </div>
+                </div>
+              </details>
             {% endif %}
             </div>
           </td>
@@ -98,4 +107,16 @@
     {% else %}<p class="empty">Nothing booked. Tick hosts or updates and choose “Schedule…”, or use “Schedule an install”.</p>{% endif %}
   </section>
 </main>
+{% endblock %}
+{% block scripts %}
+<script>
+  // The cancel confirm is styled and inline, not window.confirm. Keep is the default and Escape keeps the booking.
+  document.querySelectorAll("details.inline-confirm").forEach(function (d) {
+    var keep = d.querySelector(".keep"), summary = d.querySelector("summary");
+    var close = function () { d.removeAttribute("open"); summary.focus(); };
+    keep.addEventListener("click", close);
+    d.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+    d.addEventListener("toggle", function () { if (d.open) keep.focus(); });
+  });
+</script>
 {% endblock %}

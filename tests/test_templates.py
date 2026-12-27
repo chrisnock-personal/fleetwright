@@ -109,3 +109,38 @@ def test_an_operator_sees_recorded_host_keys_and_the_address_as_read_only():
 def test_an_admin_can_still_change_recorded_host_keys():
     html = page("admin", **host_ctx(ssh_host_key="ssh-ed25519 AAAA"))
     assert "Save host keys" in html and "needs an admin" not in html
+
+
+def test_cancel_names_the_install_and_asks_inline_not_with_window_confirm():
+    html = page("operator", **schedules_ctx())
+    assert "Cancel the 02:00 install for Nightly?" in html          # names the install (#95)
+    assert "Keep the install" in html and "Yes, cancel it" in html
+    assert "inline-confirm" in html
+    cancel_form = html[html.index('value="cancel"') - 400:html.index('value="cancel"')]
+    assert "data-confirm" not in cancel_form                        # no window.confirm for bookings
+
+
+def test_overview_tiles_show_a_clear_none_waiting_when_zero():
+    html = page("viewer", **overview_ctx())
+    assert html.count("None waiting") == 4          # updates, security, reboot and unreachable are all 0
+    assert "See runs" in html
+
+
+def test_overview_tiles_name_the_next_step_when_there_is_work():
+    ctx = overview_ctx()
+    ctx["t"].update(with_updates=2, with_security=2, reboot=1, unreachable=1, unreachable_agent=1)
+    ctx["runs24"] = {"runs": 3, "failed": 1, "active": 0}
+    html = page("viewer", **ctx)
+    assert html.count(">Review<") == 2
+    assert "See hosts" in html and "Check" in html
+    assert "1 with failures: review" in html
+
+
+def test_updates_chart_states_the_numbers_in_text_before_the_bars():
+    ctx = overview_ctx()
+    ctx["days"] = [{"day": datetime(2026, 11, 26), "hosts": 2, "failed": 0},
+                   {"day": datetime(2026, 11, 27), "hosts": 0, "failed": 0}]
+    ctx["peak"] = 2
+    html = page("viewer", **ctx)
+    assert "2 updates in 14 days" in html
+    assert html.index("2 updates in 14 days") < html.index('class="bars"')
