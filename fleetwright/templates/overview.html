@@ -41,30 +41,31 @@
   {% endif %}
 
   <div class="kpis">
-    <a class="card kpi" href="/hosts?status=updates" style="text-decoration:none;color:inherit">
-      <span class="label">Hosts with updates</span>
-      <div class="row"><span class="value {{ 'tone-warn' if t.with_updates else '' }}">{{ t.with_updates|num }}</span><span class="note">of {{ t.hosts|num }}</span></div>
-      <span class="note">{{ pkgs.pending|num }} package updates pending</span>
+    {# One pattern per tile: the number, what it counts, then the next step (#95). Detail is in the tooltip. #}
+    <a class="card kpi" href="/hosts?status=updates" title="{{ pkgs.pending|num }} package updates pending" style="text-decoration:none;color:inherit">
+      <div class="row"><span class="value {{ 'tone-warn' if t.with_updates else '' }}">{{ t.with_updates|num }}</span></div>
+      <span class="label">hosts need updates</span>
+      <span class="next {{ '' if t.with_updates else 'tone-good' }}">{{ 'Review' if t.with_updates else 'None waiting' }}</span>
     </a>
-    <a class="card kpi" href="/hosts?status=security" style="text-decoration:none;color:inherit">
-      <span class="label">Security updates</span>
-      <div class="row"><span class="value {{ 'tone-bad' if t.with_security else '' }}">{{ t.with_security|num }}</span><span class="note">hosts</span></div>
-      <span class="note">{{ pkgs.advisories|num }} advisories{% if pkgs.critical_hosts %} · {{ pkgs.critical_hosts }} host{{ "" if pkgs.critical_hosts == 1 else "s" }} with critical{% endif %}</span>
+    <a class="card kpi" href="/hosts?status=security" title="{{ pkgs.advisories|num }} advisories{% if pkgs.critical_hosts %}, {{ pkgs.critical_hosts }} host{{ '' if pkgs.critical_hosts == 1 else 's' }} with critical{% endif %}" style="text-decoration:none;color:inherit">
+      <div class="row"><span class="value {{ 'tone-bad' if t.with_security else '' }}">{{ t.with_security|num }}</span></div>
+      <span class="label">hosts need security updates</span>
+      <span class="next {{ '' if t.with_security else 'tone-good' }}">{{ 'Review' if t.with_security else 'None waiting' }}</span>
     </a>
-    <a class="card kpi" href="/hosts?status=reboot" style="text-decoration:none;color:inherit">
-      <span class="label">Reboot needed</span>
+    <a class="card kpi" href="/hosts?status=reboot" title="After kernel or core library updates" style="text-decoration:none;color:inherit">
       <div class="row"><span class="value {{ 'tone-info' if t.reboot else '' }}">{{ t.reboot|num }}</span></div>
-      <span class="note">after kernel or core library updates</span>
+      <span class="label">Reboot needed</span>
+      <span class="next {{ '' if t.reboot else 'tone-good' }}">{{ 'See hosts' if t.reboot else 'None waiting' }}</span>
     </a>
-    <a class="card kpi" href="/hosts?status=unreachable" style="text-decoration:none;color:inherit">
-      <span class="label">Unreachable</span>
+    <a class="card kpi" href="/hosts?status=unreachable" title="{{ t.unreachable_agent }} agent, {{ t.unreachable - t.unreachable_agent }} SSH" style="text-decoration:none;color:inherit">
       <div class="row"><span class="value {{ 'tone-bad' if t.unreachable else '' }}">{{ t.unreachable|num }}</span></div>
-      <span class="note">{{ t.unreachable_agent }} agent · {{ t.unreachable - t.unreachable_agent }} SSH</span>
+      <span class="label">hosts unreachable</span>
+      <span class="next {{ '' if t.unreachable else 'tone-good' }}">{{ 'Check' if t.unreachable else 'None waiting' }}</span>
     </a>
-    <a class="card kpi" href="/runs" style="text-decoration:none;color:inherit">
-      <span class="label">Runs in 24 hours</span>
-      <div class="row"><span class="value">{{ runs24.runs|num }}</span>{% if runs24.failed %}<span class="note dot tone-bad">{{ runs24.failed }} with failures</span>{% endif %}</div>
-      <span class="note">{{ runs24.active }} running now</span>
+    <a class="card kpi" href="/runs" title="{{ runs24.active }} running now" style="text-decoration:none;color:inherit">
+      <div class="row"><span class="value">{{ runs24.runs|num }}</span></div>
+      <span class="label">runs in 24 hours</span>
+      <span class="next {{ 'tone-bad' if runs24.failed else '' }}">{{ (runs24.failed|string ~ ' with failures: review') if runs24.failed else 'See runs' }}</span>
     </a>
   </div>
 
@@ -112,14 +113,11 @@
     <section class="card panel">
       <div class="panel-head"><h2>Hosts updated per day</h2><span class="hint">last 14 days</span></div>
       <div class="poll-body">
+        <p class="chart-text"><strong>{{ days|sum(attribute='hosts')|num }} updates in 14 days</strong>{% if days|sum(attribute='failed') %}, {{ days|sum(attribute='failed')|num }} failed{% endif %} <span class="hint">across {{ t.hosts|num }} host{{ "" if t.hosts == 1 else "s" }}</span></p>
         <div class="bars" role="img" aria-label="Hosts updated per day over the last 14 days">
           {% for d in days %}<div class="{{ 'err' if d.failed else '' }}" style="height:{{ [4, (d.hosts * 100 / peak)|round(0)]|max }}%" title="{{ d.day.strftime('%d %b') }}: {{ d.hosts }} hosts updated{% if d.failed %}, {{ d.failed }} failed{% endif %}"></div>{% endfor %}
         </div>
         <div class="poll-axis"><span>{{ days[0].day.strftime('%d %b') }}</span><span>{{ days[-1].day.strftime('%d %b') }}</span></div>
-        <div class="facts">
-          <div>Host updates in 14 days<b>{{ days|sum(attribute='hosts')|num }}</b></div>
-          <div>Failed updates in 14 days<b>{{ days|sum(attribute='failed')|num }}</b></div>
-        </div>
       </div>
     </section>
 

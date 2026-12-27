@@ -434,3 +434,18 @@ header.top .search { flex: 0 1 300px; min-width: 150px; }
 /* A switch inside a .check label keeps its own size. */
 .check input.switch { width: 52px; height: 30px; }
 [data-show-if][hidden] { display: none !important; }
+
+/* Overview tiles: number, what it counts, next step (#95). */
+.kpi .next { font-size: 13px; font-weight: 600; color: var(--text); }
+.kpi .next.tone-good { color: var(--good); font-weight: 500; }
+.kpi .next.tone-bad { color: var(--bad); }
+.chart-text { margin: 0 0 8px; font-size: 14px; }
+.chart-text .hint { display: inline; }
+
+/* Schedules: Cancel opens an inline confirm that names the install (#95). Keep is the default. */
+details.inline-confirm { display: inline-block; }
+details.inline-confirm > summary { list-style: none; cursor: pointer; }
+details.inline-confirm > summary::-webkit-details-marker { display: none; }
+details.inline-confirm[open] > summary { text-decoration: none; }
+.confirm-box { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border2); border-radius: 10px; background: var(--bg); min-width: 260px; }
+.confirm-box p { margin: 0 0 8px; font-size: 14px; }
