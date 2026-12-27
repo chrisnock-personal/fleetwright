@@ -371,8 +371,9 @@ def channel_config(kind: str, cfg: dict) -> dict:
         cfg = {k: str(cfg.get(k) or "").strip() for k in ("host", "port", "security", "username", "from", "to")}
         if cfg["security"] not in ("starttls", "ssl", "none"):
             cfg["security"] = "starttls"
-        if cfg["port"] and not cfg["port"].isdigit():
-            errors.append("The SMTP port is a number.")
+        # A blank port keeps the default; otherwise it must be a real TCP port (#101).
+        if cfg["port"] and not (re.fullmatch(r"[0-9]+", cfg["port"]) and 1 <= int(cfg["port"]) <= 65535):
+            errors.append("The SMTP port is a number from 1 to 65535.")
         if not cfg["host"] or not cfg["from"] or not cfg["to"]:
             errors.append("An email channel needs an SMTP server, a From address and a To address.")
     else:
