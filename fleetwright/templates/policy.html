@@ -78,7 +78,7 @@
       </fieldset>
       <div class="form-grid">
         <div class="field" data-show-if="repeat=asap"><label for="max_hours">Install within</label>
-          <select id="max_hours" name="max_hours">{% for h, t in [(1, "1 hour"), (2, "2 hours"), (4, "4 hours"), (8, "8 hours"), (24, "24 hours"), (72, "3 days")] %}<option value="{{ h }}" {{ 'selected' if (p.max_hours or 4) == h }}>{{ t }}</option>{% endfor %}</select>
+          <select id="max_hours" name="max_hours">{% set hs = [(1, "1 hour"), (2, "2 hours"), (4, "4 hours"), (8, "8 hours"), (24, "24 hours"), (72, "3 days")] %}{% set cur = p.max_hours or 4 %}{% if cur not in hs|map(attribute=0)|list %}{% set hs = (hs + [(cur, cur ~ " hours")])|sort(attribute=0) %}{% endif %}{% for h, t in hs %}<option value="{{ h }}" {{ 'selected' if (p.max_hours or 4) == h }}>{{ t }}</option>{% endfor %}</select>
           <span class="help">A critical security update found by a scan starts a run straight away, if one of these is still left.</span></div>
         <fieldset class="field wide" data-show-if="repeat=weekly">
           <legend>On these days</legend>
@@ -87,7 +87,7 @@
         <div class="field" data-show-if="repeat=monthly"><label for="monthday">Day of the month</label><input class="input short" id="monthday" name="monthday" value="{{ p.monthday or 1 }}" inputmode="numeric"><span class="help">1 to 28</span></div>
         <div class="field" data-show-if="repeat!=asap"><label for="at_time">Window opens (UTC)</label><input class="input short mono" id="at_time" name="at_time" type="time" value="{{ p.at_time.strftime('%H:%M') }}"></div>
         <div class="field" data-show-if="repeat!=asap"><label for="window_minutes">Window length</label>
-          <select id="window_minutes" name="window_minutes">{% for m, t in [(30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (180, "3 hours"), (240, "4 hours"), (360, "6 hours"), (480, "8 hours")] %}<option value="{{ m }}" {{ 'selected' if p.window_minutes == m }}>{{ t }}</option>{% endfor %}</select>
+          <select id="window_minutes" name="window_minutes">{% set ws = [(30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (180, "3 hours"), (240, "4 hours"), (360, "6 hours"), (480, "8 hours")] %}{% if p.window_minutes is not none and p.window_minutes not in ws|map(attribute=0)|list %}{% set ws = (ws + [(p.window_minutes, p.window_minutes ~ " minutes")])|sort(attribute=0) %}{% endif %}{% for m, t in ws %}<option value="{{ m }}" {{ 'selected' if p.window_minutes == m }}>{{ t }}</option>{% endfor %}</select>
           <span class="help">No new host starts after the window closes.</span></div>
       </div>
 
@@ -97,7 +97,7 @@
           <select id="batch_mode" name="batch_mode"><option value="all" {{ 'selected' if bm == 'all' }}>All at once</option><option value="count" {{ 'selected' if bm == 'count' }}>A fixed number</option><option value="percent" {{ 'selected' if bm == 'percent' }}>A percentage (rolling)</option></select></div>
         <div class="field" data-show-if="batch_mode=count"><label for="batch_size">Hosts per batch</label><input class="input short" id="batch_size" name="batch_size" value="{{ p.batch_size or 10 }}" inputmode="numeric"></div>
         <div class="field" data-show-if="batch_mode=percent"><label for="batch_percent">Percent per batch</label><input class="input short" id="batch_percent" name="batch_percent" value="{{ p.batch_percent or 10 }}" inputmode="numeric"></div>
-        <div class="field"><label for="max_failures">Stop the run after</label><select id="max_failures" name="max_failures">{% for n in [1, 2, 3, 5, 10, 0] %}<option value="{{ n }}" {{ 'selected' if p.max_failures == n }}>{{ (n ~ ' failed host' ~ ('' if n == 1 else 's')) if n else 'Never stop' }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="max_failures">Stop the run after</label><select id="max_failures" name="max_failures">{% set ns = [1, 2, 3, 5, 10, 0] %}{% if p.max_failures is not none and p.max_failures not in ns %}{% set ns = (ns + [p.max_failures])|sort %}{% endif %}{% for n in ns %}<option value="{{ n }}" {{ 'selected' if p.max_failures == n }}>{{ (n ~ ' failed host' ~ ('' if n == 1 else 's')) if n else 'Never stop' }}</option>{% endfor %}</select></div>
         <div class="field"><label for="reboot">Reboot</label><select id="reboot" name="reboot">{% for v, t in REBOOT_CHOICES.items() %}<option value="{{ v }}" {{ 'selected' if p.reboot == v }}>{{ t }}</option>{% endfor %}</select></div>
       </div>
       <label class="opt"><input type="checkbox" name="canary" value="1" {{ 'checked' if p.canary }}><span>Canary first<small>Update one host on its own before the rest, and stop if it fails.</small></span></label>
