@@ -107,3 +107,53 @@ def test_schedules_fits_390px_without_sideways_scroll(browser, tmp_path):
         assert sideways_overflow(pg) == 0
     finally:
         ctx.close()
+
+
+# --- 360 px and desktop screens (#95 layout checks) ----------------------------
+
+@pytest.mark.parametrize("width", [360, 390, 1100])
+def test_overview_and_schedules_fit_each_width_without_sideways_scroll(browser, tmp_path, width):
+    for i, ctx_fn in enumerate((overview_ctx, schedules_ctx)):
+        name = "overview.html" if i == 0 else "schedules.html"
+        folder = tmp_path / f"{i}-{width}"
+        folder.mkdir()
+        ctx, pg = open_html(browser, folder, page("operator", **ctx_fn()), width=width)
+        try:
+            assert sideways_overflow(pg) == 0, f"{name} at {width} px"
+        finally:
+            ctx.close()
+
+
+def test_header_has_one_primary_action_and_the_others_are_secondary(browser, tmp_path):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **overview_ctx()), width=1100)
+    try:
+        primary = pg.get_by_role("link", name="Schedule an install")
+        assert "primary" in (primary.get_attribute("class") or "").split()
+        assert "primary" not in (pg.get_by_role("button", name="Scan all").get_attribute("class") or "").split()
+        assert "primary" not in (pg.get_by_role("link", name="Add hosts").get_attribute("class") or "").split()
+    finally:
+        ctx.close()
+
+
+def test_tiles_say_what_they_count_and_the_next_step(browser, tmp_path):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **overview_ctx()), width=1100)
+    try:
+        reboot = pg.locator("a.kpi", has_text="Reboot needed")
+        assert "0" in reboot.inner_text()
+        assert "None waiting" in reboot.inner_text()
+        assert reboot.locator(".next.tone-good").count() == 1
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", [390, 1100])
+def test_chart_text_comes_before_the_bars(browser, tmp_path, width):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **overview_ctx()), width=width)
+    try:
+        before = pg.evaluate(
+            "() => { const t = document.querySelector('.chart-text'); const b = document.querySelector('.bars');"
+            " return !!t && !!b && (t.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; }")
+        assert before
+        assert "updates in 14 days" in pg.locator(".chart-text").inner_text()
+    finally:
+        ctx.close()
