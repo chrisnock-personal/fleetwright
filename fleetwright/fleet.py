@@ -189,6 +189,16 @@ async def advance_runs() -> None:
             await _finish(run, "failed", f"Stopped after {failed} failed host{'s' if failed != 1 else ''}")
             continue
 
+        if failed and (waiting or counts.get("queued")):
+            host = await db.fetchval(
+                """SELECT h.name FROM tasks t JOIN hosts h ON h.id = t.host_id
+                    WHERE t.run_id = %s AND t.status = 'failed' AND t.result->'health'->>'ok' = 'false'
+                      AND t.result->'health'->>'stop' = 'true' ORDER BY t.finished_at LIMIT 1""", rid)
+            if host:
+                await _skip_rest(rid, f"health check failed on {host}")
+                await _finish(run, "failed", f"Stopped: health check failed on {host}")
+                continue
+
         if run["window_end"] and now() >= run["window_end"] and run["on_window_close"] != "carry_on" \
                 and (waiting or counts.get("queued")):
             await _skip_rest(rid, "maintenance window closed")

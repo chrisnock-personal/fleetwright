@@ -13,7 +13,7 @@ from typing import Optional
 
 import asyncssh
 
-from .. import config, db, fleet, gateway, notify, security, tls
+from .. import config, db, fleet, gateway, health, notify, security, tls
 from ..db import J
 from .core import ROLES, Principal, action, invalid, not_found
 
@@ -118,7 +118,9 @@ async def audit_log(who: Principal, *, limit: int = 300, before_id: Optional[int
 @action("groups.list", "viewer")
 async def list_groups(who: Principal) -> dict:
     """Host groups, with how many hosts each has."""
-    rows = await db.fetch("""SELECT g.*, (SELECT COUNT(*) FROM hosts h WHERE h.group_id = g.id) AS hosts
+    # Named columns: the health check's address is for admins, this list is for everyone.
+    rows = await db.fetch("""SELECT g.id, g.name, g.description,
+                                    (SELECT COUNT(*) FROM hosts h WHERE h.group_id = g.id) AS hosts
                                FROM groups g ORDER BY name""")
     return {"groups": rows}
 
@@ -152,6 +154,95 @@ async def delete_group(who: Principal, group_id: int) -> dict:
     await db.execute("DELETE FROM groups WHERE id = %s", group_id)
     await db.audit(who.actor, f"Deleted group {g['name']}")
     return {"deleted": g["name"]}
+
+
+# ─── Health check after patching (#92) ──────────────────────────────────────
+
+TEST_HOSTS = 50
+
+
+async def _group(group_id: int) -> dict:
+    g = await db.fetchone("SELECT * FROM groups WHERE id = %s", group_id)
+    if not g:
+        raise not_found("group")
+    return g
+
+
+def _checked_health(url: str, timeout, retries) -> tuple[str, int, int]:
+    url = (url or "").strip()
+    errors = []
+    if url and health.url_problem(url):
+        errors.append(health.url_problem(url))
+    try:
+        timeout, retries = int(timeout), int(retries)
+    except (TypeError, ValueError):
+        raise invalid("Timeout and retries are whole numbers.") from None
+    if not 1 <= timeout <= health.MAX_TIMEOUT:
+        errors.append(f"Give a timeout of 1 to {health.MAX_TIMEOUT} seconds.")
+    if not 0 <= retries <= health.MAX_RETRIES:
+        errors.append(f"Give 0 to {health.MAX_RETRIES} retries.")
+    if errors:
+        raise invalid(errors)
+    return url, timeout, retries
+
+
+@action("groups.health", "admin")
+async def group_health(who: Principal, group_id: int) -> dict:
+    """A group's health check, and how it did in the last run that used it."""
+    g = await _group(group_id)
+    last = await db.fetchone(
+        """SELECT r.id, r.title, r.created_at,
+                  COUNT(*) FILTER (WHERE t.result->'health' IS NOT NULL) AS checked,
+                  COUNT(*) FILTER (WHERE t.result->'health'->>'ok' = 'true') AS passed,
+                  (SELECT COUNT(DISTINCT s.batch) FROM tasks s
+                    WHERE s.run_id = r.id AND s.status = 'skipped'
+                      AND s.detail LIKE 'health check failed%%') AS batches_held
+             FROM runs r JOIN tasks t ON t.run_id = r.id
+            WHERE r.id = (SELECT MAX(x.run_id) FROM tasks x
+                           WHERE x.result->'health'->>'group_id' = %s)
+              AND t.result->'health'->>'group_id' = %s
+            GROUP BY r.id""", str(group_id), str(group_id))
+    return {"group_id": group_id, "name": g["name"], "url": g["health_url"], "timeout": g["health_timeout"],
+            "retries": g["health_retries"], "stop": g["health_stop"], "last_run": last}
+
+
+@action("groups.save_health", "admin")
+async def save_group_health(who: Principal, group_id: int, url: str = "", timeout: int = 30,
+                            retries: int = 3, stop: bool = True) -> dict:
+    """Set or clear the check a group's hosts must pass after patching."""
+    g = await _group(group_id)
+    url, timeout, retries = _checked_health(url, timeout, retries)
+    await db.execute("""UPDATE groups SET health_url = %s, health_timeout = %s, health_retries = %s,
+                               health_stop = %s WHERE id = %s""", url, timeout, retries, bool(stop), group_id)
+    await db.audit(who.actor, f"{'Set' if url else 'Removed'} the health check of group {g['name']}")
+    return {"group_id": group_id, "url": url}
+
+
+@action("groups.test_health", "admin")
+async def test_group_health(who: Principal, group_id: int, url: str = "", timeout: int = 30) -> dict:
+    """Try a group's check once, now, without saving it."""
+    g = await _group(group_id)
+    url, timeout, _ = _checked_health(url or g["health_url"], timeout, 0)
+    if not url:
+        raise invalid("Give the address to check.")
+    if "{host}" in url:
+        hosts = await db.fetch("SELECT name, address FROM hosts WHERE group_id = %s ORDER BY name LIMIT %s",
+                               group_id, TEST_HOSTS)
+        if not hosts:
+            raise invalid("This group has no hosts to fill in {host} with.")
+    else:
+        hosts = [{"name": None, "address": None}]
+
+    async def one(h: dict) -> dict:
+        try:
+            ok, why = await health.probe(health.target(url, h["address"]), timeout)
+        except ValueError as e:
+            ok, why = False, str(e)
+        return {"host": h["name"], "ok": ok, "detail": why}
+
+    results = await asyncio.gather(*(one(h) for h in hosts))
+    await db.audit(who.actor, f"Tried the health check of group {g['name']}")
+    return {"results": results, "passed": sum(r["ok"] for r in results), "total": len(results)}
 
 
 # ─── SSH keys ───────────────────────────────────────────────────────────────

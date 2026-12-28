@@ -24,7 +24,7 @@ import time
 import psycopg
 from psycopg import sql
 
-from . import config, db, fleet, notify, sshrun
+from . import config, db, fleet, health, notify, sshrun
 
 log = logging.getLogger("fleetwright.worker")
 
@@ -124,6 +124,12 @@ async def run_ssh_task(task: dict) -> None:
                     await tlog.line("▸ reboot")
                     ok, why = await _reboot_ssh(host, tlog)
                     detail += f", {why}"
+                check = await health.for_host(host["id"]) if ok else None
+                if check:
+                    await db.execute("UPDATE tasks SET detail = %s WHERE id = %s", health.CHECKING, task["id"])
+                    result["health"] = await health.run(check, tlog.line)
+                    if not result["health"]["ok"]:
+                        ok, detail = False, f"Health check failed: {result['health']['detail']} ({detail})"
         elif task["op"] == "reboot":
             ok, detail = await _reboot_ssh(host, tlog)
         else:
@@ -284,6 +290,15 @@ class Worker:
         await db.execute("DELETE FROM api_idempotency WHERE created_at < NOW() - INTERVAL '1 day'")
         await db.execute("DELETE FROM audit_log WHERE at < NOW() - make_interval(days => %s)",
                          config.LOG_RETENTION_DAYS * 4)
+
+        n = await db.execute(
+            """UPDATE tasks SET status = 'failed', finished_at = NOW(),
+                      detail = 'The health check was interrupted before it finished'
+                WHERE status = 'running' AND detail = %s
+                  AND (result->>'check_started')::timestamptz < NOW() - make_interval(secs => %s)""",
+            health.CHECKING, health.LONGEST)
+        if n:
+            await db.notify(fleet.TASK_CHANNEL, "done")
 
     async def recover(self) -> None:
         """Tasks this worker name held when it last stopped can't still be running."""

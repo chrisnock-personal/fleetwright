@@ -171,6 +171,9 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `POST /groups` | Admin | Add a group, or rename one. |
 | `PUT /groups/{group_id}` | Admin | Add a group, or rename one. |
 | `DELETE /groups/{group_id}` | Admin | Delete a group; its hosts stay, ungrouped. |
+| `GET /groups/{group_id}/health-check` | Admin | A group's check after patching, and the last run that used it. |
+| `PUT /groups/{group_id}/health-check` | Admin | Set or clear the check a group's hosts must pass after patching. |
+| `POST /groups/{group_id}/health-check/test` | Admin | Try a group's check once, now, without saving it. |
 
 ### SSH keys
 

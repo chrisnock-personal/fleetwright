@@ -727,6 +727,38 @@ async def group_delete(group_id: int, who: Principal = Who):
     return ok(await admin.delete_group(who, group_id))
 
 
+class HealthCheckIn(Body):
+    url: str = Field("", max_length=500, description="http(s) address; {host} is the host's address. "
+                                                     "Empty removes the check")
+    timeout: int = Field(30, ge=1, le=120, description="Seconds")
+    retries: int = Field(3, ge=0, le=20)
+    stop: bool = Field(True, description="Stop the run when the check fails")
+
+
+class HealthTestIn(Body):
+    url: str = Field("", max_length=500, description="Leave out to try the saved one")
+    timeout: int = Field(30, ge=1, le=120)
+
+
+@api.get("/groups/{group_id}/health-check", tags=["settings"],
+         summary="A group's check after patching, and the last run that used it")
+@uses("groups.health")
+async def group_health(group_id: int, who: Principal = Who):
+    return ok(await admin.group_health(who, group_id))
+
+
+@api.put("/groups/{group_id}/health-check", tags=["settings"])
+@uses("groups.save_health")
+async def group_health_save(group_id: int, body: HealthCheckIn, who: Principal = Who):
+    return ok(await admin.save_group_health(who, group_id, **body.model_dump()))
+
+
+@api.post("/groups/{group_id}/health-check/test", tags=["settings"])
+@uses("groups.test_health")
+async def group_health_test(group_id: int, body: HealthTestIn, who: Principal = Who):
+    return ok(await admin.test_group_health(who, group_id, **body.model_dump()))
+
+
 class KeyIn(Body):
     name: str
     username: str = "root"

@@ -4,6 +4,8 @@ actions these call (actions/admin.py, actions/tokens.py), not here."""
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
@@ -83,6 +85,36 @@ async def group_save(request: Request):
     if r:
         flash(request, "Saved." if gid else f"Added {str(form.get('name', '')).strip()}.")
     return redirect("/settings/groups")
+
+
+def _health_page(request: Request, check: dict, form: Optional[dict] = None, tried: Optional[dict] = None):
+    return render(request, "settings_group_health.html", check=check, form=form or check, tried=tried,
+                  section="groups")
+
+
+@router.get("/settings/groups/{gid}/patching", response_class=HTMLResponse)
+async def group_health_page(request: Request, gid: int):
+    require_action(request, "groups.save_health")
+    return _health_page(request, await admin.group_health(who(request), gid))
+
+
+@router.post("/settings/groups/{gid}/patching")
+async def group_health_save(request: Request, gid: int):
+    form = await form_data(request)
+    back = f"/settings/groups/{gid}/patching"
+    values = {"url": str(form.get("url", "")).strip(), "timeout": str(form.get("timeout", "")),
+              "retries": str(form.get("retries", "")), "stop": bool(form.get("stop"))}
+    if form.get("action") == "test":
+        r, bounce = await attempt(request, admin.test_group_health(who(request), gid, values["url"],
+                                                                    values["timeout"]), back)
+        if bounce:
+            return bounce
+        # Shown with what was typed, so trying an address doesn't lose it.
+        return _health_page(request, await admin.group_health(who(request), gid), values, r)
+    r, bounce = await attempt(request, admin.save_group_health(who(request), gid, **values), back)
+    if r:
+        flash(request, "Saved." if r["url"] else "Saved. This group has no health check now.")
+    return bounce or redirect(back)
 
 
 @router.post("/settings/groups/{gid}/delete")
