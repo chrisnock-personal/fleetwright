@@ -79,7 +79,7 @@ async def fetchval(sql, *args):
 
 
 async def fetchone(sql, *args):
-    if "COUNT(*) FILTER" in sql:  # the hosts page's counts: the sample server has no hosts
+    if "FROM hosts h WHERE" in sql and "COUNT(*) FILTER" in sql:  # hosts page counts: no hosts here
         return defaultdict(int)
     if "FROM groups WHERE id" in sql:
         return next((dict(g) for g in STORE["groups"] if g["id"] == args[0]), None)
