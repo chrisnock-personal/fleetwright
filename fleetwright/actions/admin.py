@@ -439,14 +439,16 @@ def _channel_out(c: dict) -> dict:
 
 @action("notifications.list", "admin")
 async def list_channels(who: Principal) -> dict:
-    """Notification channels (secrets left out), the events they can choose from and the unreachable wait."""
+    """Notification channels (secrets left out), the events they can choose from and the two waits."""
     rows = await db.fetch("""SELECT c.*, c.secret_enc IS NOT NULL AS has_secret,
                                     (SELECT COUNT(*) FROM notify_outbox o WHERE o.channel_id = c.id
                                        AND o.sent_at IS NULL) AS queued
                                FROM notify_channels c ORDER BY name""")
     grace = await db.fetchval("SELECT value FROM settings WHERE key = 'notify_unreachable_min'")
     return {"channels": [_channel_out(c) for c in rows], "events": notify.EVENTS, "kinds": notify.KINDS,
-            "unreachable_minutes": int(grace or notify.UNREACHABLE_GRACE_DEFAULT)}
+            "unreachable_minutes": int(grace or notify.UNREACHABLE_GRACE_DEFAULT),
+            "reboot_days": int(await db.fetchval("SELECT value FROM settings WHERE key = 'notify_reboot_days'")
+                               or notify.REBOOT_DAYS_DEFAULT)}
 
 
 def destination_moved(kind: str, old_cfg: dict, new_cfg: dict) -> bool:
@@ -567,14 +569,28 @@ async def delete_channel(who: Principal, channel_id: int) -> dict:
 
 
 @action("notifications.options", "admin")
-async def notification_options(who: Principal, unreachable_minutes: int) -> dict:
-    """How long a host must be unreachable before it's reported (1 to 10080 minutes)."""
-    if not 1 <= int(unreachable_minutes) <= 10080:
+async def notification_options(who: Principal, unreachable_minutes: Optional[int] = None,
+                               reboot_days: Optional[int] = None) -> dict:
+    """How long before an unreachable host, or one needing a reboot, is reported."""
+    if unreachable_minutes is None and reboot_days is None:
+        raise invalid("Give unreachable_minutes, reboot_days or both.")
+    if unreachable_minutes is not None and not 1 <= int(unreachable_minutes) <= 10080:
         raise invalid("Give the wait in minutes, 1 to 10080.")
-    await db.execute("""INSERT INTO settings (key, value) VALUES ('notify_unreachable_min', %s)
-                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", str(int(unreachable_minutes)))
-    await db.audit(who.actor, f"Unreachable hosts are now reported after {unreachable_minutes} min")
-    return {"unreachable_minutes": int(unreachable_minutes)}
+    if reboot_days is not None and not 1 <= int(reboot_days) <= 365:
+        raise invalid("Give the wait for a reboot in days, 1 to 365.")
+    out = {}
+    for key, value, field, text in (
+            ("notify_unreachable_min", unreachable_minutes, "unreachable_minutes",
+             "Unreachable hosts are now reported after {} min"),
+            ("notify_reboot_days", reboot_days, "reboot_days",
+             "Hosts needing a reboot are now reported after {} days")):
+        if value is None:
+            continue
+        await db.execute("""INSERT INTO settings (key, value) VALUES (%s, %s)
+                            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", key, str(int(value)))
+        await db.audit(who.actor, text.format(int(value)))
+        out[field] = int(value)
+    return out
 
 
 # ─── Backups and the secret key ─────────────────────────────────────────────

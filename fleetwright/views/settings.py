@@ -176,7 +176,8 @@ async def notifications_page(request: Request):
     r = await admin.list_channels(who(request))
     return render(request, "settings_notifications.html", channels=r["channels"], section="notifications",
                   events=r["events"], kinds=r["kinds"], default_events=notify.DEFAULT_EVENTS,
-                  grace=r["unreachable_minutes"], public_url=config.PUBLIC_URL)
+                  grace=r["unreachable_minutes"], reboot_days=r["reboot_days"],
+                  public_url=config.PUBLIC_URL)
 
 
 CHANNEL_FIELDS = ("host", "port", "security", "username", "from", "to", "url")
@@ -225,8 +226,10 @@ async def channel_action(request: Request, cid: int):
 @router.post("/settings/notifications/options")
 async def notification_options(request: Request):
     form = await form_data(request)
-    mins = _id(form.get("grace"))
-    r, bounce = await attempt(request, admin.notification_options(who(request), mins if mins else 0),
+    # Each of the two forms on the page sends one field; 0 gets the "give a number" message.
+    mins = _id(form.get("grace")) or 0 if "grace" in form else None
+    days = _id(form.get("reboot_days")) or 0 if "reboot_days" in form else None
+    r, bounce = await attempt(request, admin.notification_options(who(request), mins, days),
                               "/settings/notifications")
     if r:
         flash(request, "Saved.")

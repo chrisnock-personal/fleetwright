@@ -204,7 +204,7 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `POST /notifications/channels/{channel_id}/enable` | Admin | Turn a channel on or off. |
 | `POST /notifications/channels/{channel_id}/disable` | Admin | Turn a channel on or off. |
 | `DELETE /notifications/channels/{channel_id}` | Admin | Delete a notification channel. |
-| `PUT /notifications/options` | Admin | How long a host must be unreachable before it's reported (1 to 10080 minutes). |
+| `PUT /notifications/options` | Admin | How long before a host is reported: `unreachable_minutes` (1 to 10080), `reboot_days` (1 to 365), or both. |
 
 ### Backups
 

@@ -877,13 +877,14 @@ async def channel_delete(channel_id: int, who: Principal = Who):
 
 
 class NotifyOptions(Body):
-    unreachable_minutes: int = Field(ge=1, le=10080)
+    unreachable_minutes: Optional[int] = Field(None, ge=1, le=10080)
+    reboot_days: Optional[int] = Field(None, ge=1, le=365)
 
 
 @api.put("/notifications/options", tags=["settings"])
 @uses("notifications.options")
 async def channel_options(body: NotifyOptions, who: Principal = Who):
-    return ok(await admin.notification_options(who, body.unreachable_minutes))
+    return ok(await admin.notification_options(who, body.unreachable_minutes, body.reboot_days))
 
 
 @api.get("/backups", tags=["settings"], summary="The last backup, and the secret key's state")

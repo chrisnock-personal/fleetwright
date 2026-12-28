@@ -99,3 +99,23 @@ def test_unchanged_server_keeps_the_password_and_shows_no_removal_message(page):
     assert flash.count() == 0 or "stored password was removed" not in flash.first.inner_text()
     form = _edit_form(page, "Ops email")
     assert form.locator('input[name="secret"]').get_attribute("placeholder") == "unchanged"
+
+
+@pytest.mark.parametrize("width", [1280, 390, 360])
+def test_days_before_a_reboot_notice(page, width):
+    """#96: the wait is set on this page, and the event can be ticked on a channel."""
+    page.set_viewport_size({"width": width, "height": 800})
+    days = page.get_by_label("Days before notice")
+    assert days.input_value() == "7"
+    form = page.locator("form", has=days)
+    days.fill("900")
+    form.get_by_role("button", name="Save").click()
+    assert page.get_by_text("1 to 365").is_visible()
+    days.fill("14")
+    form.get_by_role("button", name="Save").click()
+    assert page.get_by_text("Saved.").is_visible()
+    assert days.input_value() == "14"
+    assert page.get_by_label("A host has needed a reboot for several days").count() == 3  # two channels, one new
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    if os.environ.get("SHOTS"):
+        page.screenshot(path=Path(os.environ["SHOTS"]) / f"reboot-{width}.png", full_page=True)
