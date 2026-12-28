@@ -227,8 +227,17 @@ def check_policy(p: dict) -> dict:
 async def save_policy(who: Principal, policy: dict, policy_id: Optional[int] = None) -> dict:
     """Create a policy, or replace one's settings: which updates, which hosts, when, in what batches."""
     p = check_policy(policy)
+    auto_name = bool(p.pop("auto_name", False))
     if policy_id:
         await _policy(policy_id)
+    elif auto_name:
+        # An unnamed repeat that clashes with a saved name gets " (2)", " (3)", and so on.
+        taken = {r["name"] for r in await db.fetch("SELECT name FROM policies WHERE name = %s OR name LIKE %s",
+                                                    p["name"], f"{p['name']} (%)")}
+        base, n = p["name"], 2
+        while p["name"] in taken:
+            p["name"] = f"{base} ({n})"
+            n += 1
     nxt = None if p["repeat"] == "asap" else next_run(
         p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
     vals = [J(p[c]) if c in ("target", "selection") else p[c] for c in POLICY_FIELDS]

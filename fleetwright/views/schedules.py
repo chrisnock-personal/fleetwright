@@ -237,12 +237,20 @@ def repeat_policy_from_form(form: dict) -> dict:
     selection["exclude"] = split_words(form.get("exclude"))
     repeat = form.get("repeat") if form.get("repeat") in REPEATS else "weekly"
     at = str(form.get("at_time") or "02:00")
+    hosts = [int(h) for h in as_list(form.get("hosts")) if str(h).isdigit()]
+    groups = [int(g) for g in as_list(form.get("groups")) if str(g).isdigit()]
+    tags = split_words(form.get("tags"))
+    # Default name says what and where, e.g. "Weekly 02:00, security, kernel, 2 hosts".
+    what = "all updates" if selection["mode"] == "all" else ", ".join(selection["kinds"]) or "updates"
+    where = [f"{len(hosts)} host{'s' * (len(hosts) != 1)}"] if hosts else []
+    where += [f"{len(groups)} group{'s' * (len(groups) != 1)}"] if groups else []
+    where += tags
+    title = str(form.get("title", "")).strip()
     return {
-        "name": str(form.get("title", "")).strip() or f"Repeat {repeat} {at}",
+        "name": title or f"{repeat.capitalize()} {at}, {what}, {', '.join(where) or 'no hosts'}",
+        "auto_name": not title,  # save_policy numbers an auto name that clashes
         "enabled": True,
-        "target": {"all": False, "hosts": [int(h) for h in as_list(form.get("hosts")) if str(h).isdigit()],
-                   "groups": [int(g) for g in as_list(form.get("groups")) if str(g).isdigit()],
-                   "tags": split_words(form.get("tags")), "exclude_tags": []},
+        "target": {"all": False, "hosts": hosts, "groups": groups, "tags": tags, "exclude_tags": []},
         "selection": selection, "repeat": repeat,
         "weekdays": [int(d) for d in as_list(form.get("weekdays")) if str(d).isdigit() and int(d) < 7],
         "monthday": 1, "at_time": at,

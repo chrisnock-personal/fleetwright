@@ -5,7 +5,7 @@ No database is used.
 """
 
 import sys
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_templates import page  # noqa: E402
 
-from fleetwright.actions.core import ActionError  # noqa: E402
+from fleetwright.actions.core import ActionError, Principal  # noqa: E402
 from fleetwright.actions.schedules import check_policy  # noqa: E402
 from fleetwright.views.schedules import _next_runs, repeat_policy_from_form  # noqa: E402
 
@@ -46,7 +46,7 @@ def test_a_repeating_window_never_pins_picked_versions():
 
 def test_a_repeat_without_a_default_name_gets_one_from_its_settings():
     p = repeat_policy_from_form(repeat_form(title="", repeat="daily", weekdays=[]))
-    assert p["name"] == "Repeat daily 02:00"
+    assert p["name"] == "Daily 02:00, security, kernel, 2 hosts"
     assert p["repeat"] == "daily"
 
 
@@ -119,3 +119,35 @@ def test_a_viewer_cannot_see_the_remove_control():
     from test_templates import schedules_ctx
     html = page("viewer", **dict(schedules_ctx(), policies=[policy()]))
     assert "Yes, remove it" not in html
+
+
+def test_two_unnamed_repeats_save_with_numbered_names(monkeypatch):
+    """Two repeats with the same settings used to clash on the default name. The second is numbered."""
+    import asyncio
+
+    from fleetwright.actions import schedules as sched
+
+    saved: list[str] = []
+
+    async def fetch(sql_text, *args):
+        prefix = args[0]
+        return [{"name": n} for n in saved if n == prefix or n.startswith(prefix + " (")]
+
+    async def fetchval(sql_text, *args):
+        name = args[0]
+        if name in saved:  # the same check the real unique index makes
+            raise Exception('duplicate key value violates unique constraint "policies_name_key"')
+        saved.append(name)
+        return len(saved)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(sched.db, "fetch", fetch)
+    monkeypatch.setattr(sched.db, "fetchval", fetchval)
+    monkeypatch.setattr(sched.db, "audit", noop)
+    who = Principal(user_id=1, name="Chris", role="operator")
+    first = asyncio.run(sched.save_policy(who, repeat_policy_from_form(repeat_form(title=""))))
+    second = asyncio.run(sched.save_policy(who, repeat_policy_from_form(repeat_form(title=""))))
+    assert first["policy_id"] == 1 and second["policy_id"] == 2
+    assert saved == ["Weekly 02:00, security, kernel, 2 hosts", "Weekly 02:00, security, kernel, 2 hosts (2)"]
