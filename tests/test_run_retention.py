@@ -96,8 +96,8 @@ def test_size_cap_removes_oldest_finished_runs_first_and_keeps_newest(pg, monkey
     monkeypatch.setattr(config, "RUN_MAX_MB", 1)
     # Random hex compresses to about half, so each run stores over 1 MB on its own:
     # removing the oldest is not enough, the middle one has to go too.
-    oldest = _run(loop, url, 30, log=secrets.token_hex(1_500_000))
-    middle = _run(loop, url, 20, log=secrets.token_hex(1_500_000))
+    _run(loop, url, 30, log=secrets.token_hex(1_500_000))  # oldest: removed
+    _run(loop, url, 20, log=secrets.token_hex(1_500_000))  # middle: removed
     newest = _run(loop, url, 10, log=secrets.token_hex(1_500_000))
     _cull(loop)
     assert _ids(url) == {newest}
