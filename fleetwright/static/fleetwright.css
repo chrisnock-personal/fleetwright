@@ -467,3 +467,27 @@ details.inline-confirm[open] > summary { text-decoration: none; }
   body { background: #fff; }
   .report-table tr { break-inside: avoid; }
 }
+
+/* Phones: a one-row top bar, sections as a sideways strip, settings behind a section menu (#103). */
+.phone-tools, .phone-only, .settings-pick { display: none; }
+.settings-links { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 560px) {
+  header.top { gap: 8px; padding: 10px 16px; }
+  .js .phone-tools { display: flex; gap: 8px; margin-left: auto; }
+  .js header.top nav.sections { order: 3; flex: 0 0 calc(100% + 32px); flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px -10px; padding: 8px 16px; border-top: 1px solid var(--border); position: relative; }
+  nav.sections a { display: flex; align-items: center; min-height: 44px; white-space: nowrap; }
+  .js header.top .tools { display: none; order: 4; flex: 0 0 100%; justify-content: flex-start; margin-top: 10px; }
+  .js header.top.show-search .tools, .js header.top.show-menu .tools { display: flex; flex-wrap: wrap; }
+  .js header.top.show-search .tools > :not(.search), .js header.top.show-menu .tools > .search { display: none; }
+  header.top .who-name { display: inline; }
+  .who-link, .who .link-btn { min-height: 44px; }
+
+  .settings-wrap { padding-top: 0; gap: 16px; }
+  .settings-nav { flex: 0 0 calc(100% + 32px); max-width: none; margin: 0 -16px; gap: 0; }
+  .settings-nav .eyebrow { padding: 12px 16px 6px; }
+  .phone-only { display: inline; }
+  .js .settings-pick { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+  .settings-pick span { color: var(--muted); }
+  .settings-links { padding: 4px 8px; }
+  .js .settings-nav:not(.open) .settings-links { display: none; }
+}
