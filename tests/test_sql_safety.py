@@ -17,6 +17,8 @@ SQL = re.compile(r"\b(SELECT|UPDATE|INSERT|DELETE|WITH|LISTEN|FROM|WHERE|SET)\b"
 
 # file -> expressions allowed inside SQL f-strings, each a constant fragment from the code
 ALLOWED = {
+    # where: one of three fixed conditions; the group id is a %s parameter
+    "actions/compliance.py": {"where"},
     "actions/admin.py": {"UNREACHABLE_SQL", "fleet.AUTO_UPDATING_SQL", "gateway.outdated_sql()"},
     # base: joined from fixed conditions with %s placeholders; sql, k: STATUS_FILTERS' fragments and keys
     "actions/hosts.py": {"base", "STATUS_FILTERS[status][1]", "sql", "k"},

@@ -26,6 +26,7 @@ login, which is handy in CI.
 
 ```bash
 fw overview
+fw compliance --days 14 --csv
 fw hosts list --status security --group web
 fw hosts show web-07
 fw hosts add --key prod web-01 10.0.0.11

@@ -28,7 +28,7 @@
 {% if current_user and may('keys.list') and key_problem() %}<div class="flash bad" role="alert"><div><strong>Stored secrets can't be read.</strong> {{ key_problem() }}</div></div>{% endif %}
 {% for tone, msg in flashes %}<div class="flash {{ tone }}" role="status">{{ msg }}</div>{% endfor %}
 {% endmacro %}
-{% set nav = [("/", "Overview", "overview"), ("/hosts", "Hosts", "hosts"), ("/runs", "Runs", "runs"), ("/schedules", "Schedules", "schedules")] %}
+{% set nav = [("/", "Overview", "overview"), ("/hosts", "Hosts", "hosts"), ("/runs", "Runs", "runs"), ("/schedules", "Schedules", "schedules"), ("/compliance", "Reports", "reports")] %}
 {% block page %}
 <header class="top">
   <a class="brand" href="/">{{ brand_mark() }}<span>FleetWright</span></a>

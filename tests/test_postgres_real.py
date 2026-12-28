@@ -6,6 +6,7 @@ postgres:16 and TEST_DATABASE_URL=postgresql://postgres:fwtest@localhost:55432/p
 """
 
 import asyncio
+import json
 import os
 
 import psycopg
@@ -174,5 +175,42 @@ def test_an_enrolment_token_cannot_take_over_a_host_against_real_postgres(pg, mo
         assert fresh["host_id"] == first["host_id"]
         assert await db.fetchval("SELECT agent_token_hash FROM hosts WHERE id = %s",
                                  first["host_id"]) == security.token_hash(fresh["agent_token"])
+
+    pg.run_until_complete(check())
+
+
+def test_compliance_report_and_the_security_clock_against_real_postgres(pg):
+    from fleetwright.actions import compliance
+    from fleetwright.actions.core import Principal
+
+    def scan(version):
+        return {"pending": [{"name": "openssl", "current": "1", "available": version, "is_security": True,
+                             "kind": "security"}], "pending_count": 1, "security_count": 1}
+
+    async def check():
+        gid = await db.fetchval("INSERT INTO groups (name) VALUES ('web') RETURNING id")
+        hid = await db.fetchval("INSERT INTO hosts (name, mode, group_id) VALUES ('web-07','ssh',%s) RETURNING id",
+                                gid)
+        await db.execute("INSERT INTO hosts (name, mode) VALUES ('new-01','agent')")
+        await fleet.record_scan(hid, scan("2"))
+        await db.execute("UPDATE pending_updates SET security_since = NOW() - INTERVAL '40 days', "
+                         "first_seen_at = NOW() - INTERVAL '40 days'")
+        await fleet.record_scan(hid, scan("3"))      # a newer version doesn't restart the clock
+        viewer = Principal(1, "Vic", "viewer")
+        r = await compliance.report(viewer)
+        assert [(h["host"], h["status"], h["days_overdue"]) for h in r["hosts"]] == [
+            ("web-07", "overdue", 11), ("new-01", "unknown", 0)]
+        await db.execute("UPDATE hosts SET os_holds = '{openssl}' WHERE id = %s", hid)
+        r = await compliance.report(viewer, group=str(gid))
+        assert [(h["status"], h["held_packages"]) for h in r["hosts"]] == [("held", ["openssl"])]
+        assert [h["host"] for h in (await compliance.report(viewer, group="none"))["hosts"]] == ["new-01"]
+
+        # The same report through the API route, as JSON and CSV.
+        from fleetwright.api import compliance_report
+        as_json = await compliance_report(group="", days=7, format="json", who=viewer)
+        assert json.loads(as_json.body)["counts"]["held"] == 1
+        as_csv = await compliance_report(group="", days=30, format="csv", who=viewer)
+        assert as_csv.media_type.startswith("text/csv")
+        assert as_csv.body.decode().splitlines()[0].startswith("Host,Group,Status")
 
     pg.run_until_complete(check())

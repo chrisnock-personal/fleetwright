@@ -155,3 +155,9 @@ def test_completion_scripts(tmp_path):
     assert "bashcompinit" in script(parser, "zsh")
     fish = script(parser, "fish")
     assert "-a hosts" in fish and "-l dry-run" in fish
+
+
+def test_compliance_days_takes_only_the_offered_limits():
+    assert fw.build_parser().parse_args(["compliance", "--days", "14"]).days == "14"
+    with pytest.raises((SystemExit, CLIError)):
+        fw.build_parser().parse_args(["compliance", "--days", "15"])

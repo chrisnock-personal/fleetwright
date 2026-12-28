@@ -686,6 +686,22 @@ def cmd_overview(args, out: Out, api: Client):
     return OK
 
 
+COMPLIANCE_COLS = [("host", "host"), ("group", "group"), ("status", "status"), ("days_overdue", "days over"),
+                   ("security_count", "security"), ("last_patched_at", "last patched")]
+
+
+def cmd_compliance(args, out: Out, api: Client):
+    group = "none" if args.group == "none" else (Resolver(api).group(args.group) or "")
+    if args.csv:
+        sys.stdout.write(api.get("/compliance", group=group, days=args.days, format="csv"))
+        return OK
+    r = api.get("/compliance", group=group, days=args.days)
+    out.table(r["hosts"], COMPLIANCE_COLS, whole=r)
+    if not (out.json or out.jsonl):
+        out.say(", ".join(f"{n} {s}" for s, n in r["counts"].items()) + f" (overdue after {r['days']} days)")
+    return OK
+
+
 def cmd_audit(args, out: Out, api: Client):
     r = api.get("/audit", limit=args.limit)
     out.table(r["entries"], [("at", "when"), ("actor", "who"), ("what", "what")], whole=r)
@@ -898,6 +914,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("mcp", cmd_mcp, "MCP server for AI assistants, over stdio (JSON-RPC, one message per line)")
     cmd("overview", cmd_overview, "The fleet at a glance, and what needs attention")
 
+    p = cmd("compliance", cmd_compliance, "Who is patched, held and overdue, for auditors",
+            examples="fw compliance --group web --days 14\nfw compliance --csv > compliance.csv")
+    p.add_argument("--group", help="group name or id, or none")
+    p.add_argument("--days", choices=["7", "14", "30", "90"], default="30", help="overdue after (default 30)")
+    p.add_argument("--csv", action="store_true", help="print the report as CSV")
     hosts = sub.add_parser("hosts", help="Find, add and change hosts", parents=[common],
                            epilog="examples:\n  " + EXAMPLES["hosts"].replace("\n", "\n  "),
                            formatter_class=argparse.RawDescriptionHelpFormatter)

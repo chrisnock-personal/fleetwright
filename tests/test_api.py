@@ -39,7 +39,7 @@ def test_roles_are_as_agreed():
     expected = {
         "viewer": {"hosts.list", "hosts.get", "hosts.pending", "hosts.history", "runs.list", "runs.get",
                    "runs.task", "policies.list", "policies.get", "policies.preview", "bookings.list",
-                   "groups.list", "overview.get", "tokens.list", "tokens.create", "tokens.revoke"},
+                   "groups.list", "overview.get", "compliance.report", "tokens.list", "tokens.create", "tokens.revoke"},
         "operator": {"hosts.add_ssh", "hosts.edit", "hosts.tag", "hosts.move", "hosts.scan", "runs.start",
                      "runs.pause", "runs.resume", "runs.abort", "runs.retry", "policies.save",
                      "policies.set_enabled", "policies.run_now", "policies.delete", "bookings.create",
