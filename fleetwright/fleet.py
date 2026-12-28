@@ -422,9 +422,12 @@ async def record_scan(host_id: int, result: dict) -> None:
                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", rows)
         await conn.execute(
             """UPDATE hosts SET pending_count = %s, security_count = %s, reboot_required = %s,
+                                reboot_required_since = CASE WHEN %s THEN COALESCE(reboot_required_since, NOW()) END,
+                                reboot_notified = reboot_notified AND %s,
                                 last_scan_at = NOW(), last_seen = NOW(), last_error = NULL
                 WHERE id = %s""",
             (result.get("pending_count", 0), result.get("security_count", 0),
+             bool(result.get("reboot_required")), bool(result.get("reboot_required")),
              bool(result.get("reboot_required")), host_id))
         if "auto_updates" in result:
             await conn.execute("UPDATE hosts SET auto_updates = %s WHERE id = %s",

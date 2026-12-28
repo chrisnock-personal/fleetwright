@@ -214,3 +214,48 @@ def test_compliance_report_and_the_security_clock_against_real_postgres(pg):
         assert as_csv.body.decode().splitlines()[0].startswith("Host,Group,Status")
 
     pg.run_until_complete(check())
+
+
+def test_reboot_overdue_is_reported_once_per_spell(pg):
+    """#96: the clock survives scans, resets when the flag clears, and each spell is one notice."""
+    from fleetwright import notify
+
+    async def go():
+        hid = await db.fetchval("INSERT INTO hosts (name, mode) VALUES ('web-02', 'ssh') RETURNING id")
+        need = {"pending": [], "reboot_required": True}
+        await fleet.record_scan(hid, need)
+        since = await db.fetchval("SELECT reboot_required_since FROM hosts WHERE id = %s", hid)
+        await fleet.record_scan(hid, need)
+        assert await db.fetchval("SELECT reboot_required_since FROM hosts WHERE id = %s", hid) == since
+
+        async def age():
+            await db.execute("UPDATE hosts SET reboot_required_since = NOW() - INTERVAL '8 days'")
+
+        async def sent():
+            return await db.fetch("SELECT subject, body FROM notify_outbox ORDER BY id")
+
+        await age()
+        await db.execute("""INSERT INTO notify_channels (name, kind, config, events, created_by)
+                            VALUES ('other', 'webhook', '{}', '{run_failed}', 't')""")
+        await notify.check_reboot_overdue()
+        assert await sent() == []
+        assert not await db.fetchval("SELECT reboot_notified FROM hosts WHERE id = %s", hid)
+
+        await db.execute("UPDATE notify_channels SET events = '{reboot_overdue}'")
+        await notify.check_reboot_overdue()
+        await notify.check_reboot_overdue()
+        first, = await sent()
+        assert first["subject"] == "web-02 still needs a reboot"
+        assert "needed a reboot for 8 days" in first["body"]
+
+        await fleet.record_scan(hid, {"pending": [], "reboot_required": False})
+        row = await db.fetchone("SELECT reboot_required_since, reboot_notified FROM hosts WHERE id = %s", hid)
+        assert row == {"reboot_required_since": None, "reboot_notified": False}
+        await fleet.record_scan(hid, need)
+        await notify.check_reboot_overdue()
+        assert len(await sent()) == 1           # a new spell starts from zero
+        await age()
+        await notify.check_reboot_overdue()
+        assert len(await sent()) == 2
+
+    pg.run_until_complete(go())

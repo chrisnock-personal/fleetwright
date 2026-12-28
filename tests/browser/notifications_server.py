@@ -43,6 +43,7 @@ STORE = {"channels": sample_channels()}
 def reset():
     STORE["channels"] = sample_channels()
     STORE.pop("enroll_tokens", None)
+    STORE.pop("notify_reboot_days", None)
 
 
 def ago(days):
@@ -60,6 +61,8 @@ def compliance_hosts():
 
 
 async def fetchval(sql, *args):
+    if "key = 'notify_reboot_days'" in sql:
+        return STORE.get("notify_reboot_days")
     if "EXISTS (SELECT 1 FROM users)" in sql or "SELECT COUNT(*) FROM users" in sql:
         return True
     if "INSERT INTO enroll_tokens" in sql:
@@ -92,6 +95,9 @@ async def fetch(sql, *args):
 
 
 async def execute(sql, *args):
+    if "INSERT INTO settings" in sql:
+        STORE[args[0]] = args[1]
+        return 1
     if sql.lstrip().startswith("UPDATE notify_channels"):
         name, cfg, secret_enc, events, channel_id = args
         for c in STORE["channels"]:

@@ -75,6 +75,14 @@
 </form>
 <form class="card pad" method="post" action="/settings/notifications/options">
   {{ csrf_field() }}
+  <h2>Reboot needed for a long time</h2>
+  <div class="actions-row"><label for="reboot_days">Days before notice</label>
+    <input class="input short" id="reboot_days" name="reboot_days" value="{{ reboot_days }}" inputmode="numeric">
+    <button class="btn small" type="submit">Save</button></div>
+  <p class="hint">One message per host each time it starts needing a reboot. Tick “{{ events.reboot_overdue }}” on a channel to get it.</p>
+</form>
+<form class="card pad" method="post" action="/settings/notifications/options">
+  {{ csrf_field() }}
   <h2>Unreachable hosts</h2>
   <div class="actions-row"><label for="grace">Report a host once it has been unreachable for</label>
     <input class="input short" id="grace" name="grace" value="{{ grace }}" inputmode="numeric"> minutes
