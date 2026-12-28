@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from .. import db, gateway
+from .. import db, fleet, gateway, preflight
 from ..actions import hosts as host_actions
 from ..actions import runs as run_actions
 from ..actions.core import ActionError, invalid
@@ -55,6 +55,67 @@ async def _start(request: Request, back: str, **kw):
     return bounce or redirect(f"/runs/{r['run_id']}")
 
 
+async def _preflight(request: Request, back: str, kind: str, host_ids: list[int], batch_size: int = 0):
+    """Apply security and Apply all check the hosts first; the run starts from that page."""
+    require_action(request, "runs.start")
+    token = await preflight.create(kind, host_ids, batch_size=batch_size, back=back)
+    if not token:
+        flash(request, "No hosts match that target.", "bad")
+        return redirect(back)
+    return redirect(f"/preflight/{token}")
+
+
+def _back(path: str) -> str:
+    return path if path.startswith("/") and not path.startswith("//") else "/hosts"
+
+
+@router.get("/preflight/{token}", response_class=HTMLResponse)
+async def preflight_page(request: Request, token: str):
+    require_action(request, "runs.start")
+    check = await preflight.load(token)
+    if not check:
+        flash(request, "That pre-flight has finished or expired.", "info")
+        return redirect("/hosts")
+    return render(request, "preflight.html", c=check, active="hosts")
+
+
+@router.post("/preflight/{token}/{step}")
+async def preflight_step(request: Request, token: str, step: str):
+    form = await form_data(request)
+    require_action(request, "runs.start")
+    if step not in ("start", "recheck", "cancel"):
+        raise HTTPException(404)
+    check = await preflight.load(token)
+    if not check:
+        flash(request, "That pre-flight has finished or expired.", "info")
+        return redirect("/runs")
+    here, back = f"/preflight/{token}", _back(check["back"])
+    if step == "cancel":
+        await preflight.discard(token)
+        return redirect(back)
+    if step == "recheck" or check["stale"]:
+        if step == "start":
+            flash(request, "Those results were old, so the hosts are being checked again.", "info")
+        new = await preflight.create(check["kind"], [h["id"] for h in check["hosts"]],
+                                     batch_size=check["batch_size"], back=back)
+        await preflight.discard(token)
+        return redirect(f"/preflight/{new}" if new else back)
+    if check["checking"]:
+        flash(request, "Still checking. Start is off until every host has an answer.", "bad")
+        return redirect(here)
+    ids = preflight.to_start(check, as_list(form.get("ready")), as_list(form.get("include")))
+    if not ids:
+        flash(request, "No host is ready to start.", "bad")
+        return redirect(here)
+    reboot = str(form.get("reboot") or "never")
+    if reboot not in fleet.REBOOT_CHOICES:
+        raise HTTPException(400, "Unknown reboot choice")
+    if not await preflight.discard(token):  # a second press: the run already started
+        return redirect("/runs")
+    return await _start(request, back, kind="apply", target={"hosts": ids}, selection=check["selection"],
+                        title=check["title"], reboot=reboot, batch_size=check["batch_size"])
+
+
 @router.post("/hosts/bulk")
 async def host_bulk(request: Request):
     form = await form_data(request)
@@ -73,10 +134,8 @@ async def host_bulk(request: Request):
         flash(request, f"Scanning {r['queued']} host{'s' if r['queued'] != 1 else ''}.")
         return redirect(back)
     if action in ("apply_security", "apply_all"):
-        sel = {"mode": "kinds", "kinds": ["security"]} if action == "apply_security" else {"mode": "all"}
-        return await _start(request, back, kind="apply", target=target, selection=sel,
-                            title="Security updates" if action == "apply_security" else "All updates",
-                            batch_size=_int(form.get("batch")) or 0)
+        return await _preflight(request, back, action.removeprefix("apply_"), ids,
+                                batch_size=_int(form.get("batch")) or 0)
     if action in ("reboot", "auto_off", "agent_update"):
         return await _start(request, back, kind=action, target=target)
     if action == "tag":
@@ -144,7 +203,7 @@ async def host_page(request: Request, host_id: int, kind: str = "all"):
     pend = await host_actions.pending(p, host_id, kind)
     hist = await host_actions.history(p, host_id)
     history = await db.fetch("""SELECT t.*, r.title, r.id AS run_id FROM tasks t LEFT JOIN runs r ON r.id = t.run_id
-                                 WHERE t.host_id = %s ORDER BY t.id DESC LIMIT 12""", host_id)
+                                 WHERE t.host_id = %s AND t.op <> 'preflight' ORDER BY t.id DESC LIMIT 12""", host_id)
     return render(request, "host.html", h=h, server_agent=gateway.agent_bundle(), twins=h["same_machine_id"],
                   pending=pend["updates"], counts=pend["counts"], kind=kind, new_pkgs=pend["new_packages"],
                   history=history, changes=hist["changes"], active_task=h["active_task"], policies=h["policies"],
@@ -179,9 +238,7 @@ async def host_action(request: Request, host_id: int):
             return redirect(f"/schedules/book?host={host_id}&pinned=1")
         return await _start(request, back, kind="apply", target=target, picked=chosen, reboot=reboot)
     if action in ("apply_security", "apply_all"):
-        sel = {"mode": "kinds", "kinds": ["security"]} if action == "apply_security" else {"mode": "all"}
-        return await _start(request, back, kind="apply", target=target, selection=sel, reboot=reboot,
-                            title="Security updates" if action == "apply_security" else "All updates")
+        return await _preflight(request, back, action.removeprefix("apply_"), [host_id])
     if action in ("reboot", "auto_off"):
         return await _start(request, back, kind=action, target=target)
     if action == "agent_update":

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Pre-flight: {{ c.name }}{% endblock %}
+{% set n = c.ready|length %}
+{% block body %}
+<main class="preflight">
+  <div class="page-head">
+    <div>
+      <h1>Pre-flight: {{ c.name }}</h1>
+      <p role="status">{% if c.checking %}Checking… {{ c.answered }} of {{ c.hosts|length }} answered{% elif c.age < 60 %}Checked just now{% else %}Checked {{ c.age // 60 }} min ago{% endif %}</p>
+    </div>
+  </div>
+  {{ flashes_block() }}
+
+  <section class="card">
+    <table class="stack-phone">
+      <thead><tr><th>Check</th><th>Rule</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Free disk space</strong></td>
+          <td class="sub" data-label="Rule">{{ c.rule }}</td>
+          <td data-label="Result">
+            {% if c.checking %}<span class="badge info">Checking… {{ c.answered }} of {{ c.hosts|length }}</span>{% endif %}
+            {% if c.ready %}<span class="badge good">Pass ({{ n }} host{{ 's' if n != 1 }})</span>{% endif %}
+            {% for h in c.skipped %}<div><span class="badge bad">Fail</span> {{ h.name }}: {{ h.low|join('; ') }}</div>{% endfor %}
+            {% if not (c.checking or c.ready or c.skipped) %}<span class="badge muted">No host checked</span>{% endif %}
+          </td>
+        </tr>
+        <tr>
+          <td><strong>Package manager lock</strong></td>
+          <td class="sub" data-label="Rule">not held</td>
+          <td data-label="Result">
+            {% if c.checking %}<span class="badge info">Checking…</span>{% endif %}
+            {% for h in c.locked %}<div><span class="badge warn">Held</span> on {{ h.name }} ({{ h.lock.by }}, pid {{ h.lock.pid }})</div>{% else %}
+            {% if c.ready or c.skipped %}<span class="badge good">Clear</span>{% elif not c.checking %}<span class="badge muted">No host checked</span>{% endif %}{% endfor %}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="hint foot-note">Failing hosts are skipped and listed. A held lock is a warning only: the host still runs.</p>
+  </section>
+
+  <form method="post" action="/preflight/{{ c.token }}/start" class="preflight-form">
+    {{ csrf_field() }}
+    {% for h in c.ready %}<input type="hidden" name="ready" value="{{ h.id }}">{% endfor %}
+
+    {% if c.not_checked %}
+    <section class="card">
+      <table class="stack-phone">
+        <thead><tr><th>Host</th><th>Disk</th><th>Lock</th></tr></thead>
+        <tbody>
+          {% if c.ready %}
+          <tr>
+            <td class="names">{{ c.ready|map(attribute='name')|join(', ') }}</td>
+            <td data-label="Disk"><span class="badge good">Pass</span></td>
+            <td data-label="Lock">{% if c.ready|selectattr('lock')|list %}<span class="badge warn">Some held</span>{% else %}<span class="badge good">Clear</span>{% endif %}</td>
+          </tr>
+          {% endif %}
+          {% for h in c.not_checked %}
+          <tr>
+            <td><strong>{{ h.name }}</strong></td>
+            <td data-label="Disk"><span class="badge muted">Not checked</span> <span>{{ h.why }}</span>
+              <label class="check"><input type="checkbox" name="include" value="{{ h.id }}"> Start {{ h.name }} without the check</label></td>
+            <td data-label="Lock"><span class="badge muted">Not checked</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint foot-note">A host that could not be checked is never shown as Ready. It is left out of Start unless you tick it.</p>
+    </section>
+    {% endif %}
+
+    <section class="card pad">
+      <h2>What Start installs</h2>
+      <dl class="preflight-facts">
+        <dt>Updates</dt><dd>{{ c.updates }}</dd>
+        <dt>Hosts</dt>
+        <dd>
+          {% if c.checking %}Start is off until every host has an answer. Results fill in as they arrive.
+          {% else %}{{ n }} of {{ c.hosts|length }}{% set notes = [] %}
+            {% for h in c.skipped %}{% set _ = notes.append(h.name ~ ' skipped') %}{% endfor %}
+            {% for h in c.ready if h.lock %}{% set _ = notes.append(h.name ~ ' runs, lock noted in the log') %}{% endfor %}
+            {% for h in c.not_checked %}{% set _ = notes.append(h.name ~ ' not checked, left out unless ticked') %}{% endfor %}
+            {% if notes %}({{ notes|join('; ') }}){% endif %}
+          {% endif %}
+        </dd>
+        <dt><label for="reboot">Reboot after</label></dt>
+        <dd><select id="reboot" name="reboot" class="input">
+          <option value="never" selected>Never</option><option value="if_needed">If needed</option><option value="always">Always</option>
+        </select></dd>
+      </dl>
+    </section>
+
+    <div class="preflight-actions">
+      <button type="submit" class="btn" formaction="/preflight/{{ c.token }}/recheck">Re-check</button>
+      <button type="submit" class="btn primary" id="start" data-ready="{{ 0 if c.checking else n }}" {{ 'disabled' if c.checking or not n }}>Start with {{ 0 if c.checking else n }} host{{ 's' if c.checking or n != 1 }}</button>
+      <button type="submit" class="btn" formaction="/preflight/{{ c.token }}/cancel">Cancel</button>
+    </div>
+  </form>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function () {
+    var start = document.getElementById("start"), reboot = document.getElementById("reboot");
+    var key = "preflight-reboot-{{ c.token }}", checking = {{ 'true' if c.checking else 'false' }};
+    try { reboot.value = sessionStorage.getItem(key) || "never"; } catch (e) {}
+    reboot.addEventListener("change", function () { try { sessionStorage.setItem(key, reboot.value); } catch (e) {} });
+    var boxes = document.querySelectorAll('input[name="include"]');
+    function count() {
+      if (checking) return;
+      var n = Number(start.dataset.ready) + document.querySelectorAll('input[name="include"]:checked').length;
+      start.textContent = "Start with " + n + (n === 1 ? " host" : " hosts");
+      start.disabled = !n;
+    }
+    boxes.forEach(function (box) { box.addEventListener("change", count); });
+    count();
+    if (checking) setTimeout(function () { location.reload(); }, 3000);
+  })();
+</script>
+{% endblock %}

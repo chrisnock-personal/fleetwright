@@ -112,6 +112,10 @@ async def run_ssh_task(task: dict) -> None:
             if ok:
                 await fleet.record_scan(host["id"], result)
                 detail = scan_detail(task["op"], result)
+        elif task["op"] == "preflight":
+            result = await sshrun.run_pkgops(host, "preflight",
+                                             {"min_free_mb": (task["args"] or {}).get("min_free_mb")}, tlog.line)
+            ok = bool(result.get("ok"))
         elif task["op"] == "apply":
             args = task["args"] or {}
             await tlog.line(f"▸ selection {fleet.describe_selection(args.get('selection') or {})}")
@@ -146,7 +150,7 @@ async def run_ssh_task(task: dict) -> None:
     await tlog.flush()
     if ok:
         await tlog.line("✓ done")
-    else:
+    elif task["op"] != "preflight":  # a check that couldn't run isn't a failed host
         await db.execute("UPDATE hosts SET last_error = %s WHERE id = %s", (detail or "")[:500], host["id"])
     await tlog.flush()
     await fleet.finish_task(task["id"], ok, (detail or "")[:500], result)
@@ -287,6 +291,7 @@ class Worker:
             await db.notify(fleet.TASK_CHANNEL, "done")
         await db.execute("DELETE FROM tasks WHERE run_id IS NULL AND op = 'scan' AND status IN ('done','failed') "
                          "AND finished_at < NOW() - INTERVAL '7 days'")
+        await db.execute("DELETE FROM tasks WHERE op = 'preflight' AND created_at < NOW() - INTERVAL '1 day'")
         await db.execute("DELETE FROM api_idempotency WHERE created_at < NOW() - INTERVAL '1 day'")
         await db.execute("DELETE FROM audit_log WHERE at < NOW() - make_interval(days => %s)",
                          config.LOG_RETENTION_DAYS * 4)
