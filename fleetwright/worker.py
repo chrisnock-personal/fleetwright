@@ -24,7 +24,7 @@ import time
 import psycopg
 from psycopg import sql
 
-from . import config, db, fleet, health, notify, sshrun
+from . import config, db, fleet, health, notify, retention, sshrun
 
 log = logging.getLogger("fleetwright.worker")
 
@@ -290,6 +290,7 @@ class Worker:
         await db.execute("DELETE FROM api_idempotency WHERE created_at < NOW() - INTERVAL '1 day'")
         await db.execute("DELETE FROM audit_log WHERE at < NOW() - make_interval(days => %s)",
                          config.LOG_RETENTION_DAYS * 4)
+        await retention.cull_runs()
 
         n = await db.execute(
             """UPDATE tasks SET status = 'failed', finished_at = NOW(),
