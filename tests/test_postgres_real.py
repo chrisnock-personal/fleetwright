@@ -214,3 +214,31 @@ def test_compliance_report_and_the_security_clock_against_real_postgres(pg):
         assert as_csv.body.decode().splitlines()[0].startswith("Host,Group,Status")
 
     pg.run_until_complete(check())
+
+
+def test_group_health_check_is_saved_and_its_last_run_counted(pg):
+    """#92: the settings, the jsonb counting of the last run, and no address for viewers."""
+    from fleetwright.actions import admin
+    from fleetwright.actions.core import Principal
+
+    boss = Principal(1, "Ada", "admin")
+
+    async def go():
+        gid = (await admin.save_group(boss, "web"))["group_id"]
+        await admin.save_group_health(boss, gid, "http://{host}/health", "5", "1", True)
+        assert "health_url" not in (await admin.list_groups(boss))["groups"][0]
+        assert (await admin.group_health(boss, gid))["last_run"] is None
+        hosts = [await db.fetchval("INSERT INTO hosts (name, mode, group_id) VALUES (%s, 'ssh', %s) RETURNING id",
+                                   f"web-{i}", gid) for i in range(3)]
+        run_id = await fleet.create_run(kind="apply", title="Patch web", actor="Ada", host_ids=hosts,
+                                        batch_size=1)
+        first = await db.fetchval("SELECT id FROM tasks WHERE run_id = %s AND batch = 0", run_id)
+        await fleet.finish_task(first, False, "Health check failed",
+                                {"health": {"ok": False, "stop": True, "group_id": gid, "detail": "HTTP 503"}})
+        await fleet.advance_runs()
+        run = await db.fetchone("SELECT status, note FROM runs WHERE id = %s", run_id)
+        assert run == {"status": "failed", "note": "Stopped: health check failed on web-0"}
+        last = (await admin.group_health(boss, gid))["last_run"]
+        assert (last["passed"], last["checked"], last["batches_held"]) == (0, 1, 2)
+
+    pg.run_until_complete(go())
