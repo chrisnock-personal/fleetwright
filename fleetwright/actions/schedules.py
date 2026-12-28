@@ -184,10 +184,11 @@ def check_policy(p: dict) -> dict:
     except ActionError as e:
         errors += e.errors
     t = p.get("target") or {}
-    p["target"] = {"all": bool(t.get("all")), "groups": [int(g) for g in t.get("groups") or []],
+    p["target"] = {"all": bool(t.get("all")), "hosts": [int(h) for h in t.get("hosts") or []],
+                   "groups": [int(g) for g in t.get("groups") or []],
                    "tags": list(t.get("tags") or []), "exclude_tags": list(t.get("exclude_tags") or [])}
-    if not (p["target"]["all"] or p["target"]["groups"] or p["target"]["tags"]):
-        errors.append("Choose which hosts it applies to: all, some groups or some tags.")
+    if not (p["target"]["all"] or p["target"]["hosts"] or p["target"]["groups"] or p["target"]["tags"]):
+        errors.append("Choose which hosts it applies to: all, some hosts, some groups or some tags.")
     at = p.get("at_time", "02:00")
     if not isinstance(at, time):
         try:
@@ -226,8 +227,17 @@ def check_policy(p: dict) -> dict:
 async def save_policy(who: Principal, policy: dict, policy_id: Optional[int] = None) -> dict:
     """Create a policy, or replace one's settings: which updates, which hosts, when, in what batches."""
     p = check_policy(policy)
+    auto_name = bool(p.pop("auto_name", False))
     if policy_id:
         await _policy(policy_id)
+    elif auto_name:
+        # An unnamed repeat that clashes with a saved name gets " (2)", " (3)", and so on.
+        taken = {r["name"] for r in await db.fetch("SELECT name FROM policies WHERE name = %s OR name LIKE %s",
+                                                    p["name"], f"{p['name']} (%)")}
+        base, n = p["name"], 2
+        while p["name"] in taken:
+            p["name"] = f"{base} ({n})"
+            n += 1
     nxt = None if p["repeat"] == "asap" else next_run(
         p["repeat"], p["at_time"], datetime.now(timezone.utc), p["weekdays"], p["monthday"])
     vals = [J(p[c]) if c in ("target", "selection") else p[c] for c in POLICY_FIELDS]
