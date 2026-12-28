@@ -1,9 +1,11 @@
 """Browser tests: on a phone the header is one row and settings sections sit behind a menu (#103)."""
 
 import pytest
+import test_notifications_ui
 
 # Reuses the sample server and signed-in page of the notifications tests.
-from test_notifications_ui import base_url, page  # noqa: F401
+base_url = test_notifications_ui.base_url
+page = test_notifications_ui.page
 
 
 def _height(loc) -> float:
