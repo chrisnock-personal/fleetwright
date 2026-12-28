@@ -303,8 +303,7 @@ copy of `pkgops.py` and uses no sudo.
   example `172.18.0.1`) and set `FLEETWRIGHT_TRUSTED_PROXIES` to it. Until you
   do, the startup log warns that forwarded addresses are being ignored.
 
-  Sign-in failures are also limited per account across all addresses (20 in 15
-  minutes).
+  Sign-in failures are also limited per account across all addresses (20 in 15 minutes).
 
   **Sole-admin recovery:** when the only admin is locked out, clear the lockout
   from the host, where the web app runs: `docker compose exec web python -m fleetwright.unlock admin@example.com` (without compose, run
