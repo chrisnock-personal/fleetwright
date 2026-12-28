@@ -100,3 +100,7 @@ LOG_RETENTION_DAYS = _int("FLEETWRIGHT_LOG_RETENTION_DAYS", 90)
 # Free space a host needs before an install starts (MiB; 0 turns a check off).
 MIN_FREE_MB = {"/": _int("FLEETWRIGHT_MIN_FREE_ROOT_MB", 2048), "/var": _int("FLEETWRIGHT_MIN_FREE_VAR_MB", 2048),
                "/boot": _int("FLEETWRIGHT_MIN_FREE_BOOT_MB", 200)}
+
+# Finished runs and their task output (issue #99): 0 turns a limit off.
+RUN_RETENTION_DAYS = _int("FLEETWRIGHT_RUN_RETENTION_DAYS", 365)
+RUN_MAX_MB = _int("FLEETWRIGHT_RUN_MAX_MB", 2048)

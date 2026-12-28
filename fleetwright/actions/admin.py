@@ -13,7 +13,7 @@ from typing import Optional
 
 import asyncssh
 
-from .. import config, db, fleet, gateway, notify, security, tls
+from .. import config, db, fleet, gateway, health, notify, security, tls
 from ..db import J
 from .core import ROLES, Principal, action, invalid, not_found
 
@@ -118,7 +118,9 @@ async def audit_log(who: Principal, *, limit: int = 300, before_id: Optional[int
 @action("groups.list", "viewer")
 async def list_groups(who: Principal) -> dict:
     """Host groups, with how many hosts each has."""
-    rows = await db.fetch("""SELECT g.*, (SELECT COUNT(*) FROM hosts h WHERE h.group_id = g.id) AS hosts
+    # Named columns: the health check's address is for admins, this list is for everyone.
+    rows = await db.fetch("""SELECT g.id, g.name, g.description,
+                                    (SELECT COUNT(*) FROM hosts h WHERE h.group_id = g.id) AS hosts
                                FROM groups g ORDER BY name""")
     return {"groups": rows}
 
@@ -152,6 +154,95 @@ async def delete_group(who: Principal, group_id: int) -> dict:
     await db.execute("DELETE FROM groups WHERE id = %s", group_id)
     await db.audit(who.actor, f"Deleted group {g['name']}")
     return {"deleted": g["name"]}
+
+
+# ─── Health check after patching (#92) ──────────────────────────────────────
+
+TEST_HOSTS = 50
+
+
+async def _group(group_id: int) -> dict:
+    g = await db.fetchone("SELECT * FROM groups WHERE id = %s", group_id)
+    if not g:
+        raise not_found("group")
+    return g
+
+
+def _checked_health(url: str, timeout, retries) -> tuple[str, int, int]:
+    url = (url or "").strip()
+    errors = []
+    if url and health.url_problem(url):
+        errors.append(health.url_problem(url))
+    try:
+        timeout, retries = int(timeout), int(retries)
+    except (TypeError, ValueError):
+        raise invalid("Timeout and retries are whole numbers.") from None
+    if not 1 <= timeout <= health.MAX_TIMEOUT:
+        errors.append(f"Give a timeout of 1 to {health.MAX_TIMEOUT} seconds.")
+    if not 0 <= retries <= health.MAX_RETRIES:
+        errors.append(f"Give 0 to {health.MAX_RETRIES} retries.")
+    if errors:
+        raise invalid(errors)
+    return url, timeout, retries
+
+
+@action("groups.health", "admin")
+async def group_health(who: Principal, group_id: int) -> dict:
+    """A group's health check, and how it did in the last run that used it."""
+    g = await _group(group_id)
+    last = await db.fetchone(
+        """SELECT r.id, r.title, r.created_at,
+                  COUNT(*) FILTER (WHERE t.result->'health' IS NOT NULL) AS checked,
+                  COUNT(*) FILTER (WHERE t.result->'health'->>'ok' = 'true') AS passed,
+                  (SELECT COUNT(DISTINCT s.batch) FROM tasks s
+                    WHERE s.run_id = r.id AND s.status = 'skipped'
+                      AND s.detail LIKE 'health check failed%%') AS batches_held
+             FROM runs r JOIN tasks t ON t.run_id = r.id
+            WHERE r.id = (SELECT MAX(x.run_id) FROM tasks x
+                           WHERE x.result->'health'->>'group_id' = %s)
+              AND t.result->'health'->>'group_id' = %s
+            GROUP BY r.id""", str(group_id), str(group_id))
+    return {"group_id": group_id, "name": g["name"], "url": g["health_url"], "timeout": g["health_timeout"],
+            "retries": g["health_retries"], "stop": g["health_stop"], "last_run": last}
+
+
+@action("groups.save_health", "admin")
+async def save_group_health(who: Principal, group_id: int, url: str = "", timeout: int = 30,
+                            retries: int = 3, stop: bool = True) -> dict:
+    """Set or clear the check a group's hosts must pass after patching."""
+    g = await _group(group_id)
+    url, timeout, retries = _checked_health(url, timeout, retries)
+    await db.execute("""UPDATE groups SET health_url = %s, health_timeout = %s, health_retries = %s,
+                               health_stop = %s WHERE id = %s""", url, timeout, retries, bool(stop), group_id)
+    await db.audit(who.actor, f"{'Set' if url else 'Removed'} the health check of group {g['name']}")
+    return {"group_id": group_id, "url": url}
+
+
+@action("groups.test_health", "admin")
+async def test_group_health(who: Principal, group_id: int, url: str = "", timeout: int = 30) -> dict:
+    """Try a group's check once, now, without saving it."""
+    g = await _group(group_id)
+    url, timeout, _ = _checked_health(url or g["health_url"], timeout, 0)
+    if not url:
+        raise invalid("Give the address to check.")
+    if "{host}" in url:
+        hosts = await db.fetch("SELECT name, address FROM hosts WHERE group_id = %s ORDER BY name LIMIT %s",
+                               group_id, TEST_HOSTS)
+        if not hosts:
+            raise invalid("This group has no hosts to fill in {host} with.")
+    else:
+        hosts = [{"name": None, "address": None}]
+
+    async def one(h: dict) -> dict:
+        try:
+            ok, why = await health.probe(health.target(url, h["address"]), timeout)
+        except ValueError as e:
+            ok, why = False, str(e)
+        return {"host": h["name"], "ok": ok, "detail": why}
+
+    results = await asyncio.gather(*(one(h) for h in hosts))
+    await db.audit(who.actor, f"Tried the health check of group {g['name']}")
+    return {"results": results, "passed": sum(r["ok"] for r in results), "total": len(results)}
 
 
 # ─── SSH keys ───────────────────────────────────────────────────────────────
@@ -348,14 +439,16 @@ def _channel_out(c: dict) -> dict:
 
 @action("notifications.list", "admin")
 async def list_channels(who: Principal) -> dict:
-    """Notification channels (secrets left out), the events they can choose from and the unreachable wait."""
+    """Notification channels (secrets left out), the events they can choose from and the two waits."""
     rows = await db.fetch("""SELECT c.*, c.secret_enc IS NOT NULL AS has_secret,
                                     (SELECT COUNT(*) FROM notify_outbox o WHERE o.channel_id = c.id
                                        AND o.sent_at IS NULL) AS queued
                                FROM notify_channels c ORDER BY name""")
     grace = await db.fetchval("SELECT value FROM settings WHERE key = 'notify_unreachable_min'")
     return {"channels": [_channel_out(c) for c in rows], "events": notify.EVENTS, "kinds": notify.KINDS,
-            "unreachable_minutes": int(grace or notify.UNREACHABLE_GRACE_DEFAULT)}
+            "unreachable_minutes": int(grace or notify.UNREACHABLE_GRACE_DEFAULT),
+            "reboot_days": int(await db.fetchval("SELECT value FROM settings WHERE key = 'notify_reboot_days'")
+                               or notify.REBOOT_DAYS_DEFAULT)}
 
 
 def destination_moved(kind: str, old_cfg: dict, new_cfg: dict) -> bool:
@@ -476,14 +569,28 @@ async def delete_channel(who: Principal, channel_id: int) -> dict:
 
 
 @action("notifications.options", "admin")
-async def notification_options(who: Principal, unreachable_minutes: int) -> dict:
-    """How long a host must be unreachable before it's reported (1 to 10080 minutes)."""
-    if not 1 <= int(unreachable_minutes) <= 10080:
+async def notification_options(who: Principal, unreachable_minutes: Optional[int] = None,
+                               reboot_days: Optional[int] = None) -> dict:
+    """How long before an unreachable host, or one needing a reboot, is reported."""
+    if unreachable_minutes is None and reboot_days is None:
+        raise invalid("Give unreachable_minutes, reboot_days or both.")
+    if unreachable_minutes is not None and not 1 <= int(unreachable_minutes) <= 10080:
         raise invalid("Give the wait in minutes, 1 to 10080.")
-    await db.execute("""INSERT INTO settings (key, value) VALUES ('notify_unreachable_min', %s)
-                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", str(int(unreachable_minutes)))
-    await db.audit(who.actor, f"Unreachable hosts are now reported after {unreachable_minutes} min")
-    return {"unreachable_minutes": int(unreachable_minutes)}
+    if reboot_days is not None and not 1 <= int(reboot_days) <= 365:
+        raise invalid("Give the wait for a reboot in days, 1 to 365.")
+    out = {}
+    for key, value, field, text in (
+            ("notify_unreachable_min", unreachable_minutes, "unreachable_minutes",
+             "Unreachable hosts are now reported after {} min"),
+            ("notify_reboot_days", reboot_days, "reboot_days",
+             "Hosts needing a reboot are now reported after {} days")):
+        if value is None:
+            continue
+        await db.execute("""INSERT INTO settings (key, value) VALUES (%s, %s)
+                            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", key, str(int(value)))
+        await db.audit(who.actor, text.format(int(value)))
+        out[field] = int(value)
+    return out
 
 
 # ─── Backups and the secret key ─────────────────────────────────────────────

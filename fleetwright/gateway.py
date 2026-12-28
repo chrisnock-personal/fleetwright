@@ -32,7 +32,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import config, db, fleet, security, tls
+from . import config, db, fleet, health, security, tls
 from .worker import apply_detail, record_apply, scan_detail, wants_reboot
 
 log = logging.getLogger("fleetwright.gateway")
@@ -81,6 +81,7 @@ class AgentConn:
 
 
 connected: dict[int, AgentConn] = {}
+checks: set[asyncio.Task] = set()  # health checks under way, kept so they aren't collected
 # Each host's recent hellos (which machine, time), to spot two machines sharing one identity.
 recent_boots: dict[int, list[tuple[str, float]]] = {}
 SHARED_TOKEN = ("Two machines are using this host's agent identity and keep replacing each other's "
@@ -415,7 +416,7 @@ async def agent_ws(ws: WebSocket):
             f"""UPDATE tasks SET status = 'failed', finished_at = NOW(),
                        detail = 'The agent disconnected before finishing'
                  WHERE {which} AND status = 'running'
-                   AND COALESCE(detail, '') NOT IN ('rebooting', %s)""", arg, RESTARTING)
+                   AND COALESCE(detail, '') NOT IN ('rebooting', %s, %s)""", arg, RESTARTING, health.CHECKING)
         if n:
             await db.notify(fleet.TASK_CHANNEL, "done")
 
@@ -509,8 +510,45 @@ async def task_result(conn: AgentConn, task: dict, result: dict) -> None:
         if wants_reboot((task["args"] or {}).get("reboot", "never"), result):
             await start_reboot(conn, task, detail)
         else:
-            await fleet.append_log(task["id"], _stamp("✓ done"))
-            await fleet.finish_task(task["id"], True, detail, result)
+            await finish_apply(task, detail, result)
+
+
+async def finish_apply(task: dict, detail: str, result: Optional[dict] = None) -> None:
+    """An apply that worked, after any reboot: done, unless its group's health check
+    says otherwise. The check can take minutes, so it runs on its own and the agent's
+    messages keep being read; the task stays running, which holds the next batch."""
+    check = await health.for_host(task["host_id"])
+    if not check:
+        await fleet.append_log(task["id"], _stamp("✓ done"))
+        await fleet.finish_task(task["id"], True, detail, result)
+        return
+    await db.execute("UPDATE tasks SET detail = %s, result = %s WHERE id = %s", health.CHECKING,
+                     db.J({"check_started": datetime.now(timezone.utc).isoformat()}), task["id"])
+    job = asyncio.create_task(_checked_finish(task, check, detail, result))
+    checks.add(job)
+    job.add_done_callback(checks.discard)
+
+
+async def _checked_finish(task: dict, check: dict, detail: str, result: Optional[dict]) -> None:
+    async def line(text: str) -> None:
+        await fleet.append_log(task["id"], _stamp(text))
+
+    try:
+        outcome = await health.run(check, line)
+    except Exception as e:  # noqa: BLE001 - a task must always finish
+        log.exception("health check for task %s crashed", task["id"])
+        outcome = {"ok": False, "detail": type(e).__name__, "stop": check["health_stop"],
+                   "group_id": check["group_id"]}
+    # Aborted or timed out while we were checking: leave that verdict.
+    if not await db.fetchval("SELECT 1 FROM tasks WHERE id = %s AND status = 'running'", task["id"]):
+        return
+    ok = outcome["ok"]
+    if ok:
+        await line("✓ done")
+    else:
+        detail = f"Health check failed: {outcome['detail']} ({detail})"[:500]
+        await db.execute("UPDATE hosts SET last_error = %s WHERE id = %s", detail, task["host_id"])
+    await fleet.finish_task(task["id"], ok, detail, {**(result or {}), "health": outcome})
 
 
 async def start_reboot(conn: AgentConn, task: dict, before_detail: str = "") -> None:
@@ -529,7 +567,11 @@ async def finish_reboots(host_id: int, boot_id: Optional[str]) -> None:
         if boot_id and boot_id != before:
             prefix = (t["result"] or {}).get("before") or ""
             await fleet.append_log(t["id"], _stamp("host is back · ✓ done"))
-            await fleet.finish_task(t["id"], True, f"{prefix}, rebooted" if prefix else "Rebooted")
+            detail = f"{prefix}, rebooted" if prefix else "Rebooted"
+            if t["op"] == "apply":
+                await finish_apply(t, detail)
+            else:
+                await fleet.finish_task(t["id"], True, detail)
             await fleet.queue_scan([host_id])
 
 

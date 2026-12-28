@@ -71,6 +71,11 @@ otherwise.
   current one finishes, stops when the failure limit is hit, and starts no
   new host once a maintenance window closes. Workers claim tasks with
   `FOR UPDATE SKIP LOCKED` and are woken by `NOTIFY`, so you can run several.
+- **Health check after patching** (Settings › Groups › Health check): an
+  optional http(s) address per group, asked by the server after each host is
+  patched and rebooted, with a timeout and retries. A host only counts as done,
+  and the next batch only starts, once it answers 2xx. A failure either stops
+  the run or counts toward its failure limit.
 - **Agents** keep one WebSocket open; they need no inbound port. They scan
   every `FLEETWRIGHT_SCAN_INTERVAL_MIN` (with jitter) and run only the
   operations pkgops offers, never arbitrary commands. Each keeps its own uuid
@@ -111,7 +116,8 @@ otherwise.
 [ntfy](https://ntfy.sh) when a run fails, stops early or misses its window, a
 host stays unreachable (for 30 minutes by default) and when it's back, a booked
 install needs approval, or a critical security update appears; optionally also
-when a run finishes cleanly. Each channel picks its events and has a *Send
+when a run finishes cleanly, or when a host has needed a reboot for several days
+(7 by default, set on the same page; one message per host each time). Each channel picks its events and has a *Send
 test* button. Messages that pile up for a channel within a few seconds go out
 as one, so an outage across many hosts is one message. A failed send is
 retried with a growing delay for about four hours, and the channel shows the

@@ -4,6 +4,8 @@ actions these call (actions/admin.py, actions/tokens.py), not here."""
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
@@ -85,6 +87,36 @@ async def group_save(request: Request):
     return redirect("/settings/groups")
 
 
+def _health_page(request: Request, check: dict, form: Optional[dict] = None, tried: Optional[dict] = None):
+    return render(request, "settings_group_health.html", check=check, form=form or check, tried=tried,
+                  section="groups")
+
+
+@router.get("/settings/groups/{gid}/patching", response_class=HTMLResponse)
+async def group_health_page(request: Request, gid: int):
+    require_action(request, "groups.save_health")
+    return _health_page(request, await admin.group_health(who(request), gid))
+
+
+@router.post("/settings/groups/{gid}/patching")
+async def group_health_save(request: Request, gid: int):
+    form = await form_data(request)
+    back = f"/settings/groups/{gid}/patching"
+    values = {"url": str(form.get("url", "")).strip(), "timeout": str(form.get("timeout", "")),
+              "retries": str(form.get("retries", "")), "stop": bool(form.get("stop"))}
+    if form.get("action") == "test":
+        r, bounce = await attempt(request, admin.test_group_health(who(request), gid, values["url"],
+                                                                    values["timeout"]), back)
+        if bounce:
+            return bounce
+        # Shown with what was typed, so trying an address doesn't lose it.
+        return _health_page(request, await admin.group_health(who(request), gid), values, r)
+    r, bounce = await attempt(request, admin.save_group_health(who(request), gid, **values), back)
+    if r:
+        flash(request, "Saved." if r["url"] else "Saved. This group has no health check now.")
+    return bounce or redirect(back)
+
+
 @router.post("/settings/groups/{gid}/delete")
 async def group_delete(request: Request, gid: int):
     await form_data(request)
@@ -144,7 +176,8 @@ async def notifications_page(request: Request):
     r = await admin.list_channels(who(request))
     return render(request, "settings_notifications.html", channels=r["channels"], section="notifications",
                   events=r["events"], kinds=r["kinds"], default_events=notify.DEFAULT_EVENTS,
-                  grace=r["unreachable_minutes"], public_url=config.PUBLIC_URL)
+                  grace=r["unreachable_minutes"], reboot_days=r["reboot_days"],
+                  public_url=config.PUBLIC_URL)
 
 
 CHANNEL_FIELDS = ("host", "port", "security", "username", "from", "to", "url")
@@ -193,8 +226,10 @@ async def channel_action(request: Request, cid: int):
 @router.post("/settings/notifications/options")
 async def notification_options(request: Request):
     form = await form_data(request)
-    mins = _id(form.get("grace"))
-    r, bounce = await attempt(request, admin.notification_options(who(request), mins if mins else 0),
+    # Each of the two forms on the page sends one field; 0 gets the "give a number" message.
+    mins = _id(form.get("grace")) or 0 if "grace" in form else None
+    days = _id(form.get("reboot_days")) or 0 if "reboot_days" in form else None
+    r, bounce = await attempt(request, admin.notification_options(who(request), mins, days),
                               "/settings/notifications")
     if r:
         flash(request, "Saved.")

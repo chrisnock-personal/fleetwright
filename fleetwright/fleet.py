@@ -190,6 +190,16 @@ async def advance_runs() -> None:
             await _finish(run, "failed", f"Stopped after {failed} failed host{'s' if failed != 1 else ''}")
             continue
 
+        if failed and (waiting or counts.get("queued")):
+            host = await db.fetchval(
+                """SELECT h.name FROM tasks t JOIN hosts h ON h.id = t.host_id
+                    WHERE t.run_id = %s AND t.status = 'failed' AND t.result->'health'->>'ok' = 'false'
+                      AND t.result->'health'->>'stop' = 'true' ORDER BY t.finished_at LIMIT 1""", rid)
+            if host:
+                await _skip_rest(rid, f"health check failed on {host}")
+                await _finish(run, "failed", f"Stopped: health check failed on {host}")
+                continue
+
         if run["window_end"] and now() >= run["window_end"] and run["on_window_close"] != "carry_on" \
                 and (waiting or counts.get("queued")):
             await _skip_rest(rid, "maintenance window closed")
@@ -423,9 +433,12 @@ async def record_scan(host_id: int, result: dict) -> None:
                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", rows)
         await conn.execute(
             """UPDATE hosts SET pending_count = %s, security_count = %s, reboot_required = %s,
+                                reboot_required_since = CASE WHEN %s THEN COALESCE(reboot_required_since, NOW()) END,
+                                reboot_notified = reboot_notified AND %s,
                                 last_scan_at = NOW(), last_seen = NOW(), last_error = NULL
                 WHERE id = %s""",
             (result.get("pending_count", 0), result.get("security_count", 0),
+             bool(result.get("reboot_required")), bool(result.get("reboot_required")),
              bool(result.get("reboot_required")), host_id))
         if "auto_updates" in result:
             await conn.execute("UPDATE hosts SET auto_updates = %s WHERE id = %s",

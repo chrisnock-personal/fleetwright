@@ -3,10 +3,15 @@
 {% block body %}
 <div class="settings-wrap">
   <nav class="settings-nav" aria-label="Settings">
-    <span class="eyebrow">Settings</span>
-    {% for key, href, text in [("keys", "/settings/keys", "SSH keys"), ("agents", "/settings/agents", "Agents"), ("notifications", "/settings/notifications", "Notifications"), ("https", "/settings/https", "HTTPS"), ("backups", "/settings/backups", "Backups"), ("groups", "/settings/groups", "Groups"), ("users", "/settings/users", "Users"), ("audit", "/settings/audit", "Audit log")] %}
-    <a href="{{ href }}" {% if section == key %}class="current" aria-current="page"{% endif %}>{{ text }}</a>
-    {% endfor %}
+    {% set sections = [("keys", "/settings/keys", "SSH keys"), ("agents", "/settings/agents", "Agents"), ("notifications", "/settings/notifications", "Notifications"), ("https", "/settings/https", "HTTPS"), ("backups", "/settings/backups", "Backups"), ("groups", "/settings/groups", "Groups"), ("users", "/settings/users", "Users"), ("audit", "/settings/audit", "Audit log")] %}
+    {% set here = sections | selectattr(0, "equalto", section) | map(attribute=2) | first | default("Choose a section") %}
+    <span class="eyebrow">Settings<span class="phone-only"> · {{ here }}</span></span>
+    <button type="button" class="settings-pick" aria-expanded="false" aria-controls="settings-links"><b>{{ here }}</b><span>Change ▾</span></button>
+    <div class="settings-links" id="settings-links">
+      {% for key, href, text in sections %}
+      <a href="{{ href }}" {% if section == key %}class="current" aria-current="page"{% endif %}>{{ text }}</a>
+      {% endfor %}
+    </div>
   </nav>
   <main class="settings-main">
     {{ flashes_block() }}

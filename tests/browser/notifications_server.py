@@ -37,12 +37,19 @@ def sample_channels():
     ]
 
 
-STORE = {"channels": sample_channels()}
+def sample_groups():
+    return [{"id": 1, "name": "web-tier", "description": "Public web servers", "hosts": 12, "health_url": "",
+             "health_timeout": 30, "health_retries": 3, "health_stop": True, "last_run": None}]
+
+
+STORE = {"channels": sample_channels(), "groups": sample_groups()}
 
 
 def reset():
     STORE["channels"] = sample_channels()
+    STORE["groups"] = sample_groups()
     STORE.pop("enroll_tokens", None)
+    STORE.pop("notify_reboot_days", None)
 
 
 def ago(days):
@@ -60,6 +67,8 @@ def compliance_hosts():
 
 
 async def fetchval(sql, *args):
+    if "key = 'notify_reboot_days'" in sql:
+        return STORE.get("notify_reboot_days")
     if "EXISTS (SELECT 1 FROM users)" in sql or "SELECT COUNT(*) FROM users" in sql:
         return True
     if "INSERT INTO enroll_tokens" in sql:
@@ -69,6 +78,10 @@ async def fetchval(sql, *args):
 
 
 async def fetchone(sql, *args):
+    if "FROM groups WHERE id" in sql:
+        return next((dict(g) for g in STORE["groups"] if g["id"] == args[0]), None)
+    if "FROM runs r JOIN tasks t" in sql:
+        return next((g["last_run"] for g in STORE["groups"] if str(g["id"]) == args[0]), None)
     if "FROM users WHERE id" in sql:
         return dict(ADMIN)
     if "COUNT(*) AS enrolled" in sql:
@@ -79,6 +92,8 @@ async def fetchone(sql, *args):
 
 
 async def fetch(sql, *args):
+    if "FROM groups g ORDER BY name" in sql:
+        return [dict(g) for g in STORE["groups"]]
     if "AS last_patched_at" in sql:  # the compliance report
         return compliance_hosts()
     if "p.security_since" in sql:
@@ -92,6 +107,16 @@ async def fetch(sql, *args):
 
 
 async def execute(sql, *args):
+    if "INSERT INTO settings" in sql:
+        STORE[args[0]] = args[1]
+        return 1
+    if sql.lstrip().startswith("UPDATE groups SET health_url"):
+        for g in STORE["groups"]:
+            if g["id"] == args[4]:
+                g.update(health_url=args[0], health_timeout=args[1], health_retries=args[2], health_stop=args[3])
+                g["last_run"] = {"id": 41, "title": "Weekly security patches for the web tier", "checked": 12,
+                                 "passed": 12, "batches_held": 0}
+                return 1
     if sql.lstrip().startswith("UPDATE notify_channels"):
         name, cfg, secret_enc, events, channel_id = args
         for c in STORE["channels"]:

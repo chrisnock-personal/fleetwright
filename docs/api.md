@@ -171,6 +171,9 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `POST /groups` | Admin | Add a group, or rename one. |
 | `PUT /groups/{group_id}` | Admin | Add a group, or rename one. |
 | `DELETE /groups/{group_id}` | Admin | Delete a group; its hosts stay, ungrouped. |
+| `GET /groups/{group_id}/health-check` | Admin | A group's check after patching, and the last run that used it. |
+| `PUT /groups/{group_id}/health-check` | Admin | Set or clear the check a group's hosts must pass after patching. |
+| `POST /groups/{group_id}/health-check/test` | Admin | Try a group's check once, now, without saving it. |
 
 ### SSH keys
 
@@ -201,7 +204,7 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `POST /notifications/channels/{channel_id}/enable` | Admin | Turn a channel on or off. |
 | `POST /notifications/channels/{channel_id}/disable` | Admin | Turn a channel on or off. |
 | `DELETE /notifications/channels/{channel_id}` | Admin | Delete a notification channel. |
-| `PUT /notifications/options` | Admin | How long a host must be unreachable before it's reported (1 to 10080 minutes). |
+| `PUT /notifications/options` | Admin | How long before a host is reported: `unreachable_minutes` (1 to 10080), `reboot_days` (1 to 365), or both. |
 
 ### Backups
 

@@ -8,7 +8,8 @@
 #   fleetwright-backup now      one backup, then exit
 #
 # Settings (from .env): BACKUP_AGE_RECIPIENTS (required; age1… or ssh-ed25519/ssh-rsa
-# public keys, comma-separated), BACKUP_AT (default 03:30), BACKUP_KEEP (default 14).
+# public keys, comma-separated), BACKUP_AT (default 03:30), BACKUP_KEEP (default 14),
+# BACKUP_MAX_AGE_DAYS and BACKUP_MAX_GB (both default 0: off; the newest backup is always kept).
 # Each run writes its outcome to FleetWright's settings table (key backup_status).
 set -eu
 umask 077
@@ -35,6 +36,34 @@ status() {   # status <ok:true|false> <file> <size> <message>
         || echo "couldn't record the backup status" >&2
 }
 
+# Age and size limits for backups. Both are off unless set (owner decides); the newest
+# backup is always kept. Oldest removed first; whichever limit is hit first applies.
+cull_backups() {
+    days=${BACKUP_MAX_AGE_DAYS:-0}
+    gb=${BACKUP_MAX_GB:-0}
+    [ "$days" -gt 0 ] || [ "$gb" -gt 0 ] || return 0
+    files=$(ls -1tr "$DIR"/fleetwright-*.tar.age 2>/dev/null) || return 0
+    [ -n "$files" ] || return 0
+    newest=$(printf '%s\n' "$files" | tail -n 1)
+    total=0
+    for f in $files; do total=$((total + $(stat -c %s "$f"))); done
+    for f in $files; do
+        [ "$f" = "$newest" ] && break
+        [ -L "$f" ] && continue
+        old=0
+        big=0
+        if [ "$days" -gt 0 ] && [ $(( $(date +%s) - $(stat -c %Y "$f") )) -gt $((days * 86400)) ]; then old=1; fi
+        if [ "$gb" -gt 0 ] && [ "$total" -gt $((gb * 1073741824)) ]; then big=1; fi
+        [ "$old" -eq 1 ] || [ "$big" -eq 1 ] || continue
+        size=$(stat -c %s "$f")
+        rm -f "$f"
+        total=$((total - size))
+        why="over the size limit"
+        [ "$old" -eq 1 ] && why="older than the age limit"
+        echo "$(date -u +%FT%TZ) removed $(basename "$f") ($why)"
+    done
+}
+
 backup() {
     ts=$(date -u +%Y%m%d-%H%M%S)
     name="fleetwright-$ts.tar.age"
@@ -48,6 +77,7 @@ backup() {
         mv "$DIR/$name.part" "$DIR/$name"
     } 2>"$err"; then
         ls -1t "$DIR"/fleetwright-*.tar.age | tail -n +$((KEEP + 1)) | xargs -r rm -f
+        cull_backups
         size=$(stat -c %s "$DIR/$name")
         echo "$(date -u +%FT%TZ) backed up to $name ($size bytes)"
         status true "$name" "$size" ""

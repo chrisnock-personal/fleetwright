@@ -34,6 +34,7 @@ EVENTS = {
     "run_failed": "A run failed, stopped early or missed its window",
     "run_done": "A run finished without problems",
     "unreachable": "A host has been unreachable for a while, and when it's back",
+    "reboot_overdue": "A host has needed a reboot for several days",
     "approval": "A booked install needs approval",
     "critical": "A critical security update appeared",
     "backup": "A backup failed, or none has been made for over a day",
@@ -42,6 +43,7 @@ EVENTS = {
 DEFAULT_EVENTS = ["run_failed", "unreachable", "approval", "critical", "backup", "snapd.unowned_hold"]
 KINDS = {"email": "Email", "webhook": "Webhook", "ntfy": "ntfy"}
 UNREACHABLE_GRACE_DEFAULT = 30          # minutes, a setting on the Notifications page
+REBOOT_DAYS_DEFAULT = 7                 # days, also a setting on the Notifications page
 MAX_ATTEMPTS = 8                        # 1, 2, 4 … 128 minutes apart: about four hours
 TIMEOUT = 20
 
@@ -238,6 +240,39 @@ async def check_unreachable() -> None:
         names = ", ".join(r["name"] for r in back[:20]) + (f" and {len(back) - 20} more" if len(back) > 20 else "")
         await emit("unreachable", f"Reachable again: {names}", "These hosts are answering again.",
                    url(f"/hosts/{back[0]['id']}") if len(back) == 1 else url("/hosts"))
+
+
+# ─── Hosts waiting for a reboot (the worker, once a minute) ─────────────────
+
+async def check_reboot_overdue() -> None:
+    """One notice for each spell of a host needing a reboot for too long."""
+    # Nobody listening: leave the hosts unmarked, so a channel that starts
+    # wanting this later still hears about the ones already waiting.
+    if not await db.fetchval("SELECT 1 FROM notify_channels WHERE enabled AND %s = ANY(events) LIMIT 1",
+                             "reboot_overdue"):
+        return
+    days = int(await db.fetchval("SELECT value FROM settings WHERE key = 'notify_reboot_days'")
+               or REBOOT_DAYS_DEFAULT)
+    due = await db.fetch("""UPDATE hosts SET reboot_notified = TRUE
+                             WHERE NOT reboot_notified AND reboot_required
+                               AND reboot_required_since <= NOW() - make_interval(days => %s)
+                         RETURNING id, name, reboot_required_since""", days)
+    if not due:
+        return
+    due = sorted(due, key=lambda r: (r["reboot_required_since"], r["name"]))
+    now = datetime.now(timezone.utc)
+    lines = []
+    for r in due[:20]:
+        waited = max((now - r["reboot_required_since"]).days, days)
+        lines.append(f"{r['name']} has needed a reboot for {waited} day{'s' if waited != 1 else ''} "
+                     f"(since {r['reboot_required_since']:%Y-%m-%d}).")
+    if len(due) > 20:
+        lines.append(f"… and {len(due) - 20} more")
+    lines.append("Updates are installed but need a restart to take effect.")
+    one = len(due) == 1
+    await emit("reboot_overdue",
+               f"{due[0]['name']} still needs a reboot" if one else f"{len(due)} hosts still need a reboot",
+               "\n".join(lines), url(f"/hosts/{due[0]['id']}" if one else "/hosts?status=reboot"))
 
 
 # ─── Backups (the worker, once a minute) ────────────────────────────────────
