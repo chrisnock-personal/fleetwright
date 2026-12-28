@@ -9,11 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from test_notifications_ui import base_url, page  # noqa: F401 - fixtures
+import test_notifications_ui as ui
+
+base_url, page = ui.base_url, ui.page
 
 
 @pytest.mark.parametrize("width", [1280, 390, 360])
-def test_set_try_and_save_a_health_check(page, base_url, width):  # noqa: F811
+def test_set_try_and_save_a_health_check(page, base_url, width):
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(f"{base_url}/settings/groups")
     link = page.get_by_role("link", name="Health check for web-tier")
