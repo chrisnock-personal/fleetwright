@@ -109,6 +109,10 @@ otherwise.
 - **One-off installs**: tick hosts or updates and choose *Schedule…*, or use
   *Schedule an install*. Optional admin approval; if the window opens
   unapproved, it's missed rather than run.
+- **Repeating windows**: on *Schedule an install*, choose *Repeating* to run
+  daily, weekly or monthly (on the 1st). It is saved as an auto-install policy,
+  installs by kind or everything (not picked versions), and needs no separate
+  approval.
 
 ## Notifications
 
