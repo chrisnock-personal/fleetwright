@@ -184,10 +184,11 @@ def check_policy(p: dict) -> dict:
     except ActionError as e:
         errors += e.errors
     t = p.get("target") or {}
-    p["target"] = {"all": bool(t.get("all")), "groups": [int(g) for g in t.get("groups") or []],
+    p["target"] = {"all": bool(t.get("all")), "hosts": [int(h) for h in t.get("hosts") or []],
+                   "groups": [int(g) for g in t.get("groups") or []],
                    "tags": list(t.get("tags") or []), "exclude_tags": list(t.get("exclude_tags") or [])}
-    if not (p["target"]["all"] or p["target"]["groups"] or p["target"]["tags"]):
-        errors.append("Choose which hosts it applies to: all, some groups or some tags.")
+    if not (p["target"]["all"] or p["target"]["hosts"] or p["target"]["groups"] or p["target"]["tags"]):
+        errors.append("Choose which hosts it applies to: all, some hosts, some groups or some tags.")
     at = p.get("at_time", "02:00")
     if not isinstance(at, time):
         try:

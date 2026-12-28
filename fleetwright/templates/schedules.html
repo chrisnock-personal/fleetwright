@@ -35,11 +35,11 @@
     </div>
   </section>
 
-  <section class="card panel">
+  <section class="card panel" id="policies">
     <div class="panel-head"><div class="group-head"><h2>Auto-install policies</h2><span class="hint">Install the kinds of update you choose, by themselves, on a schedule, while switched on</span></div></div>
     {% if policies %}
     <div class="scroll"><table>
-      <thead><tr><th>On</th><th>Policy</th><th>Installs</th><th>Applies to</th><th>When</th><th>Next</th></tr></thead>
+      <thead><tr><th>On</th><th>Policy</th><th>Installs</th><th>Applies to</th><th>When</th><th>Next</th><th></th></tr></thead>
       <tbody>
       {% for p in policies %}
         <tr class="{{ '' if p.enabled else 'off' }}">
@@ -61,6 +61,20 @@
           <td class="sub">{{ p.target_text }}</td>
           <td class="sub">{{ p.when_text }}</td>
           <td class="sub nowrap">{% if p.enabled and p.next_run_at %}{{ p.next_run_at|when }}<div class="t-sub plain">{{ p.next_run_at|in_ }}</div>{% else %}Off{% endif %}</td>
+          <td class="nowrap">
+            {% if may('policies.delete') %}
+            <details class="inline-confirm">
+              <summary class="link-btn">Remove</summary>
+              <div class="confirm-box" role="alertdialog" aria-label="Confirm remove">
+                <p>Remove “{{ p.name }}”? It won't run again. Runs already done stay in the history.</p>
+                <div class="row-actions">
+                  <button type="button" class="btn small primary keep">Keep it</button>
+                  <form method="post" action="/schedules/policies/{{ p.id }}/action">{{ csrf_field() }}<button class="btn small danger" name="action" value="delete">Yes, remove it</button></form>
+                </div>
+              </div>
+            </details>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>

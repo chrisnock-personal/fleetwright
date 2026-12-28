@@ -4,7 +4,7 @@
 {% block body %}
 <main style="max-width:760px">
   <nav class="crumbs" aria-label="Breadcrumb"><a href="/schedules">Schedules</a><span aria-hidden="true">/</span><span>Schedule an install</span></nav>
-  <div class="page-head"><div><h1>Schedule an install</h1><p>Runs once, inside the window you set. Times in UTC.</p></div></div>
+  <div class="page-head"><div><h1>Schedule an install</h1><p>Runs once inside the window you set, or repeats on the days you choose. Times in UTC.</p></div></div>
   {% for e in errors %}<div class="flash bad" role="alert">{{ e }}</div>{% endfor %}
   <form class="card pad" method="post" action="/schedules/book" style="gap:20px">
     {{ csrf_field() }}
@@ -35,6 +35,7 @@
         <label><input type="radio" name="what" value="kinds" {{ 'checked' if form.what == 'kinds' }}> By kind</label>
         <label><input type="radio" name="what" value="all" {{ 'checked' if form.what == 'all' }}> Everything pending</label>
       </div>
+      <p class="hint" style="margin-top:6px">Not for repeating windows: a picked version would go stale on the next repeat.</p>
     </fieldset>
     {% if pins %}
     <div class="pkgs" data-show-if="what=packages">
@@ -51,22 +52,67 @@
       <div class="field"><label for="exclude">Never install</label><input class="input mono" id="exclude" name="exclude" value="{{ form.get('exclude', '') }}" placeholder="nginx"></div>
     </div>
 
-    <div class="form-grid">
-      <div class="field"><label for="window_start">Window opens (UTC)</label><input class="input mono" id="window_start" name="window_start" type="datetime-local" value="{{ form.window_start }}" required></div>
-      <div class="field"><label for="window_end">Window closes (UTC)</label><input class="input mono" id="window_end" name="window_end" type="datetime-local" value="{{ form.window_end }}" required></div>
+    <fieldset class="field">
+      <legend>When</legend>
+      <div class="radios repeat-when" style="margin-top:6px" role="radiogroup">
+        <label><input type="radio" name="when" value="once" {{ 'checked' if form.get('when') != 'repeat' }}> Once, at a set time</label>
+        <label><input type="radio" name="when" value="repeat" {{ 'checked' if form.get('when') == 'repeat' }}> Repeating</label>
+      </div>
+    </fieldset>
+
+    <div data-show-if="when=once">
+      <div class="form-grid">
+        <div class="field"><label for="window_start">Window opens (UTC)</label><input class="input mono" id="window_start" name="window_start" type="datetime-local" value="{{ form.window_start }}"></div>
+        <div class="field"><label for="window_end">Window closes (UTC)</label><input class="input mono" id="window_end" name="window_end" type="datetime-local" value="{{ form.window_end }}"></div>
+      </div>
+      <div class="field"><label for="on_window_close">If the window closes mid-run</label>
+        <select id="on_window_close" name="on_window_close">{% for v, t in WINDOW_CLOSE_OPTIONS.items() %}<option value="{{ v }}" {{ 'selected' if form.get('on_window_close') == v }}>{{ t }}</option>{% endfor %}</select></div>
     </div>
-    <div class="field"><label for="on_window_close">If the window closes mid-run</label>
-      <select id="on_window_close" name="on_window_close">{% for v, t in WINDOW_CLOSE_OPTIONS.items() %}<option value="{{ v }}" {{ 'selected' if form.get('on_window_close') == v }}>{{ t }}</option>{% endfor %}</select></div>
+
+    <div data-show-if="when=repeat">
+      <fieldset class="field">
+        <legend>Repeats</legend>
+        <div class="radios" style="margin-top:6px">
+          <label><input type="radio" name="repeat" value="daily" {{ 'checked' if form.get('repeat') == 'daily' }}> Every day</label>
+          <label><input type="radio" name="repeat" value="weekly" {{ 'checked' if form.get('repeat') == 'weekly' }}> Every week</label>
+          <label><input type="radio" name="repeat" value="monthly" {{ 'checked' if form.get('repeat') == 'monthly' }}> Every month</label>
+        </div>
+      </fieldset>
+      <fieldset class="field" data-show-if="repeat=weekly">
+        <legend>On these days</legend>
+        <div class="radios" style="margin-top:6px">
+          {% for d, label in [("0", "Mon"), ("1", "Tue"), ("2", "Wed"), ("3", "Thu"), ("4", "Fri"), ("5", "Sat"), ("6", "Sun")] %}
+          <label><input type="checkbox" name="weekdays" value="{{ d }}" {{ 'checked' if d in (form.get('weekdays') or []) }}> {{ label }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="form-grid">
+        <div class="field"><label for="at_time">Window opens (UTC)</label><input class="input short mono" id="at_time" name="at_time" type="time" value="{{ form.get('at_time', '02:00') }}"></div>
+        <div class="field"><label for="window_minutes">Window length</label>
+          <select id="window_minutes" name="window_minutes">{% for m, t in [(30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (240, "4 hours"), (480, "8 hours")] %}<option value="{{ m }}" {{ 'selected' if form.get('window_minutes')|string == m|string }}>{{ t }}</option>{% endfor %}</select>
+          <span class="help">No new host starts after the window closes.</span></div>
+      </div>
+      <div class="preview" aria-label="Next runs">
+        <strong>Next 3 runs</strong>
+        {% if form.get('preview') %}
+        <ul style="margin:6px 0 0; padding:0">{% for r in form.get('preview') %}<li>{{ r }}</li>{% endfor %}</ul>
+        {% else %}<p style="margin:6px 0 0">Pick at least one day to see the next runs.</p>{% endif %}
+        <span class="sample">Saved as an auto-install policy; pause or remove it on Schedules.</span>
+      </div>
+    </div>
+
+    <div class="field"><label for="title">Name (optional)</label><input class="input" id="title" name="title" value="{{ form.get('title', '') }}" placeholder="Made up from what and where"></div>
     <div class="form-grid">
-      <div class="field"><label for="batch_size">Hosts at a time</label>
+      <div class="field" data-show-if="when=once"><label for="batch_size">Hosts at a time</label>
         <select id="batch_size" name="batch_size">{% for n, t in [(1, "1 (one by one)"), (2, "2"), (5, "5"), (10, "10"), (25, "25"), (0, "All at once")] %}<option value="{{ n }}" {{ 'selected' if form.get('batch_size')|string == n|string }}>{{ t }}</option>{% endfor %}</select></div>
       <div class="field"><label for="reboot">Reboot</label>
         <select id="reboot" name="reboot">{% for v, t in REBOOT_CHOICES.items() %}<option value="{{ v }}" {{ 'selected' if form.get('reboot') == v }}>{{ t }}</option>{% endfor %}</select></div>
     </div>
-    <div class="field"><label for="title">Name (optional)</label><input class="input" id="title" name="title" value="{{ form.get('title', '') }}" placeholder="Made up from what and where"></div>
-    <label class="opt"><input type="checkbox" name="needs_approval" value="1" {{ 'checked' if form.get('needs_approval') }}><span>Needs an admin's approval<small>Stays “Needs approval” until an admin approves it; if nobody has by the time the window opens, it's missed.</small></span></label>
+    <label class="opt" data-show-if="when=once"><input type="checkbox" name="needs_approval" value="1" {{ 'checked' if form.get('needs_approval') }}><span>Needs an admin's approval<small>Stays “Needs approval” until an admin approves it; if nobody has by the time the window opens, it's missed.</small></span></label>
     <p class="hint">Every install rescans the host first, so anything already installed by then is skipped.</p>
-    <div class="actions"><span></span><div class="end"><a class="btn" href="/schedules">Cancel</a><button class="btn primary" type="submit">Book install</button></div></div>
+    <div class="actions"><span></span><div class="end"><a class="btn" href="/schedules">Cancel</a>
+      <button class="btn primary" type="submit" data-show-if="when=once">Book install</button>
+      <button class="btn primary" type="submit" data-show-if="when=repeat">Save repeating window</button></div></div>
   </form>
 </main>
 {% endblock %}

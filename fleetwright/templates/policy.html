@@ -23,6 +23,7 @@
     <form class="card pad wide" method="post" action="/schedules/policies/save" style="gap:20px">
       {{ csrf_field() }}
       {% if p.id %}<input type="hidden" name="id" value="{{ p.id }}">{% endif %}
+      {% for h in (tgt.hosts or []) %}<input type="hidden" name="hosts" value="{{ h }}">{% endfor %}
       <div class="row-head">
         <div class="field" style="flex:1 1 300px"><label for="name">Name</label><input class="input" id="name" name="name" value="{{ p.name }}" placeholder="Security nightly" required></div>
         <label class="check" style="margin-top:22px"><input type="checkbox" class="switch" name="enabled" value="1" {{ 'checked' if p.enabled }}> Switched on</label>
