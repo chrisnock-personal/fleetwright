@@ -28,6 +28,7 @@ from . import config, db, gateway, security
 from .actions import admin as admin_actions
 from .actions.core import ActionError
 from .api import api
+from .views import compliance as compliance_views
 from .views import hosts as hosts_views
 from .views import runs as runs_views
 from .views import schedules as schedule_views
@@ -72,7 +73,8 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="FleetWright", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 app.include_router(gateway.router)
-for module in (hosts_views, runs_views, schedule_views, settings_views):
+for module in (hosts_views, runs_views, schedule_views, settings_views,
+               compliance_views):
     app.include_router(module.router)
 app.mount("/api/v1", api)
 

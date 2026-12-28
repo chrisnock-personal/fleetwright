@@ -159,6 +159,10 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | `GET /overview` | Viewer | The fleet at a glance: totals, groups, recent runs, hosts updated per day, OS mix and what needs attention. |
 | `GET /audit` | Admin | The audit log, newest first: who changed what. |
 
+`GET /compliance` (Viewer) returns the compliance report: one row per host with status
+`patched`, `due`, `held`, `overdue` or `unknown` (query: `group`, `days` = 7, 14, 30 or 90,
+`format=csv`).
+
 ### Groups
 
 | Endpoint | Role | What it does |

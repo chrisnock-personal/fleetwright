@@ -10,6 +10,7 @@ Not used in production: nothing imports this module except the browser tests.
 
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,20 @@ def reset():
     STORE.pop("enroll_tokens", None)
 
 
+def ago(days):
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+def compliance_hosts():
+    def host(i, name, group, held=(), scanned=0.1, patched=7):
+        return {"id": i, "name": name, "group_name": group, "held": list(held), "os_holds": [],
+                "last_scan_at": None if scanned is None else ago(scanned), "last_patched_at": ago(patched)}
+
+    return [host(3, "app-01", "apps"), host(2, "db-02", "data", held=["postgresql*"], patched=56),
+            host(4, "new-worker-with-a-rather-long-name-01", None, scanned=None),
+            host(1, "web-07", "web-tier", patched=14)]
+
+
 async def fetchval(sql, *args):
     if "EXISTS (SELECT 1 FROM users)" in sql or "SELECT COUNT(*) FROM users" in sql:
         return True
@@ -64,6 +79,13 @@ async def fetchone(sql, *args):
 
 
 async def fetch(sql, *args):
+    if "AS last_patched_at" in sql:  # the compliance report
+        return compliance_hosts()
+    if "p.security_since" in sql:
+        return [{"host_id": 1, "name": "openssl", "is_security": True, "security_since": ago(38.5),
+                 "first_seen_at": ago(38.5)},
+                {"host_id": 2, "name": "postgresql-16", "is_security": True, "security_since": ago(60),
+                 "first_seen_at": ago(60)}]
     if "FROM notify_channels c" in sql:
         return [{**c, "has_secret": c["secret_enc"] is not None, "queued": 0} for c in STORE["channels"]]
     return []

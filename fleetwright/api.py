@@ -33,7 +33,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config, db
-from .actions import admin, hosts, runs, schedules, tokens
+from .actions import admin, compliance, hosts, runs, schedules, tokens
+from .views.compliance import csv_response
 from .actions.core import ActionError, Principal
 
 VERSION = "1"
@@ -234,6 +235,17 @@ async def overview(who: Principal = Who):
 async def audit(limit: int = Query(100, ge=1, le=1000), cursor: Optional[int] = None, who: Principal = Who):
     rows = (await admin.audit_log(who, limit=limit, before_id=cursor))["entries"]
     return ok({"entries": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None})
+
+
+@api.get("/compliance", tags=["overview"], summary="Compliance report: patched, held and overdue hosts")
+@uses("compliance.report")
+async def compliance_report(group: str = Query("", description="group id, or 'none'"),
+                            days: Literal[7, 14, 30, 90] = 30, format: Literal["json", "csv"] = "json",
+                            who: Principal = Who):
+    data = await compliance.report(who, group=group, days=days)
+    if format == "csv":
+        return csv_response(data)
+    return ok(data)
 
 
 # ─── Hosts ──────────────────────────────────────────────────────────────────

@@ -449,3 +449,21 @@ details.inline-confirm > summary::-webkit-details-marker { display: none; }
 details.inline-confirm[open] > summary { text-decoration: none; }
 .confirm-box { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border2); border-radius: 10px; background: var(--bg); min-width: 260px; }
 .confirm-box p { margin: 0 0 8px; font-size: 14px; }
+
+/* Compliance report (#94) */
+.report-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.report-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.report-tile b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.report-tile span, .report-note { font-size: 13px; color: var(--muted); }
+.report-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.report-bar label { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
+.report-note, .report-empty { margin: 0; }
+.report-empty { padding: 18px 20px; }
+.print-only { display: none; }
+@media (max-width: 560px) { .report-table th, .report-table td { padding-left: 8px; padding-right: 8px; } }
+@media print {
+  header.top, .no-print { display: none; }
+  .print-only { display: inline; }
+  body { background: #fff; }
+  .report-table tr { break-inside: avoid; }
+}

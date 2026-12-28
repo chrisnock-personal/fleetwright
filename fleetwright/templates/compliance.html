@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% set active = "reports" %}
+{% block title %}Compliance · FleetWright{% endblock %}
+{% block body %}
+<main>
+  {{ flashes_block() }}
+  <div class="page-head">
+    <div>
+      <h1>Compliance</h1>
+      <p>Status by host, {{ r.generated_at.strftime("%d %b %Y %H:%M") }} UTC
+        <span class="print-only">· Group: {% for g in groups if r.group == g.id|string %}{{ g.name }}{% else %}{{ "ungrouped" if r.group == "none" else "all" }}{% endfor %}</span></p>
+    </div>
+  </div>
+
+  <div class="report-tiles">
+    {% for key, text in statuses.items() %}
+    <div class="card report-tile"><b>{{ r.counts[key]|num }}</b><span>{{ text|lower }}</span></div>
+    {% endfor %}
+  </div>
+
+  <form class="report-bar no-print" method="get" action="/compliance">
+    <label>Group<select name="group" onchange="this.form.submit()">
+      <option value="">All groups</option><option value="none" {{ 'selected' if r.group == 'none' }}>Ungrouped</option>
+      {% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if r.group == g.id|string }}>{{ g.name }}</option>{% endfor %}
+    </select></label>
+    <label>Overdue after<select name="days" onchange="this.form.submit()">
+      {% for d in days_choices %}<option value="{{ d }}" {{ 'selected' if r.days == d }}>{{ d }} days</option>{% endfor %}
+    </select></label>
+    <noscript><button class="btn" type="submit">Filter</button></noscript>
+    <a class="btn" href="/compliance.csv?group={{ r.group }}&amp;days={{ r.days }}">Export CSV</a>
+    <button type="button" class="btn primary" data-print title="Opens the print window: choose “Save as PDF”">Export PDF</button>
+  </form>
+
+  <section class="card">
+    <div class="scroll">
+      {% if r.hosts %}
+      <table class="report-table">
+        <thead><tr><th>Host</th><th>Group</th><th>Status</th><th>Last patched</th></tr></thead>
+        <tbody>
+        {% for h in r.hosts %}
+          <tr>
+            <td><a href="/hosts/{{ h.id }}">{{ h.host }}</a></td>
+            <td>{{ h.group or "—" }}</td>
+            <td>
+              {% if h.status == 'overdue' %}<span class="badge bad">Overdue {{ h.days_overdue }} d</span>
+              {% elif h.status == 'held' %}<span class="badge warn">Held (pinned)</span>
+              {% elif h.status == 'due' %}<span class="badge info">Due</span>
+              {% elif h.status == 'patched' %}<span class="badge good">Patched</span>
+              {% else %}<span class="badge muted">Unknown</span>{% endif %}
+            </td>
+            <td>{{ h.last_patched_at.strftime("%d %b %Y") if h.last_patched_at else "—" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="report-empty">No hosts{{ " in this group" if r.group }}.</p>{% endif %}
+    </div>
+  </section>
+
+  <p class="report-note"><strong>Overdue:</strong> a security update that isn't held has waited more than {{ r.days }} days.
+    <strong>Due:</strong> waiting, within that time. <strong>Held:</strong> a waiting security update's package is held.
+    <strong>Unknown:</strong> no successful scan in the last {{ r.scan_max_age_hours }} hours.
+    <strong>Last patched:</strong> the last package change FleetWright made.</p>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function () {
+    var root = document.documentElement, before;
+    // Paper is white: print in the light theme, then go back.
+    window.addEventListener("beforeprint", function () { before = root.dataset.theme; root.dataset.theme = "light"; });
+    window.addEventListener("afterprint", function () { root.dataset.theme = before; });
+    document.querySelector("[data-print]").addEventListener("click", function () { window.print(); });
+  })();
+</script>
+{% endblock %}

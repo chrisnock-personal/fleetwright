@@ -394,7 +394,7 @@ async def record_scan(host_id: int, result: dict) -> None:
     # unchanged update (#11): an ASAP policy's deadline runs from when the
     # update appeared, not from the last scan. A changed version is new.
     previous = {(r["name"], r["arch"]): r for r in await db.fetch(
-        "SELECT name, arch, available, first_seen_at FROM pending_updates WHERE host_id = %s", host_id)}
+        "SELECT name, arch, available, first_seen_at, security_since FROM pending_updates WHERE host_id = %s", host_id)}
     known = {(r["name"], r["advisory"]) for r in await db.fetch(
         "SELECT name, advisory FROM pending_updates WHERE host_id = %s AND severity = 'critical'", host_id)}
     new_critical = sorted({(p["name"], p.get("advisory")) for p in pending
@@ -405,10 +405,11 @@ async def record_scan(host_id: int, result: dict) -> None:
         arch = p.get("arch") or ""
         old = previous.get((p["name"], arch))
         seen = old["first_seen_at"] if old and old["available"] == p["available"] else now()
+        since = (old and old["security_since"]) or now() if p.get("is_security") else None
         rows.append((host_id, p["name"], arch, p.get("current"), p["available"], p.get("source") or "",
                      p.get("source_pkg") or "", p.get("channel") or "", list(p.get("services") or []),
                      bool(p.get("is_security")), bool(p.get("is_kernel")), p.get("kind") or "bugfix",
-                     p.get("severity"), p.get("advisory"), seen))
+                     p.get("severity"), p.get("advisory"), since, seen))
     async with db.transaction() as conn:
         await conn.execute("DELETE FROM pending_updates WHERE host_id = %s", (host_id,))
         if rows:
@@ -417,8 +418,8 @@ async def record_scan(host_id: int, result: dict) -> None:
                     """INSERT INTO pending_updates (host_id, name, arch, current, available, source,
                                                     source_pkg, channel, snap_services,
                                                     is_security, is_kernel, kind, severity, advisory,
-                                                    first_seen_at)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", rows)
+                                                    security_since, first_seen_at)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", rows)
         await conn.execute(
             """UPDATE hosts SET pending_count = %s, security_count = %s, reboot_required = %s,
                                 last_scan_at = NOW(), last_seen = NOW(), last_error = NULL

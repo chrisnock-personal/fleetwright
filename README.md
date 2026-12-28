@@ -121,6 +121,15 @@ Mattermost message; with a signing secret, each carries
 about problems are high priority. Passwords, secrets and tokens are stored
 encrypted. Links in messages use `FLEETWRIGHT_PUBLIC_URL`.
 
+## Compliance report
+
+**Reports** lists every host as patched, due, held, overdue or unknown, with the last
+time FleetWright changed a package on it. Export it as CSV, or use **Export PDF** (your
+browser's "Save as PDF"). A host is overdue when a security update that isn't held has
+waited longer than the chosen 7, 14, 30 or 90 days, and unknown when it hasn't been
+scanned successfully in the last two scan rounds (at least a day). Also `fw compliance`
+and `GET /api/v1/compliance`.
+
 ## Backups and the secret key
 
 An opt-in `backup` service saves the database and the HTTPS certificate and
@@ -465,7 +474,7 @@ Limits:
 
 ### Browser tests
 
-The notification pages have browser tests (Playwright, Chromium) that run the
+The notification pages and the compliance report have browser tests (Playwright, Chromium) that run the
 real pages against sample data with an in-memory store, so no Postgres is needed:
 
 ```sh
