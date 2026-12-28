@@ -1,8 +1,18 @@
 name: fleetwright
 
+# Container logs: json-file keeps at most 4 x 50 MB (200 MB) per service, then
+# rotates. Docker's json-file driver has no age limit, so the 30-day log age
+# limit is not enforced by this file.
+x-container-logs: &container-logs
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "4"
+
 services:
 
   db:
+    logging: *container-logs
     image: docker.io/library/postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -20,6 +30,7 @@ services:
       retries: 10
 
   web:
+    logging: *container-logs
     build: .
     image: localhost/fleetwright:latest
     restart: unless-stopped
@@ -41,6 +52,7 @@ services:
       - "${HTTP_EXPOSE:-127.0.0.1:8080}:8080"
 
   worker:
+    logging: *container-logs
     image: localhost/fleetwright:latest
     restart: unless-stopped
     command: ["python", "-m", "fleetwright.worker"]
@@ -56,6 +68,7 @@ services:
 
   # Opt-in: docker compose --profile backup up -d   (needs BACKUP_AGE_RECIPIENTS in .env)
   backup:
+    logging: *container-logs
     profiles: ["backup"]
     build: ./backup
     image: localhost/fleetwright-backup:latest
