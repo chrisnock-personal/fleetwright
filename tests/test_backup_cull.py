@@ -81,3 +81,20 @@ def test_size_limit_over_cap_removes_oldest_keeps_newest(folder):
     left = sorted(os.listdir(folder))
     assert left == [names[2]]
     assert "over the size limit" in out
+
+
+def test_symlink_and_foreign_files_are_left_alone(folder, tmp_path):
+    # A symlink named like a backup, pointing at a file outside the folder, must not be
+    # followed or removed; a file the tool did not make is never matched.
+    outside = tmp_path / "outside.tar.age"
+    outside.write_bytes(b"x" * 10)
+    t = time.time() - 900 * DAY
+    os.utime(outside, (t, t))
+    link = os.path.join(folder, "fleetwright-20250101-000000.tar.age")
+    os.symlink(str(outside), link)
+    foreign = _backup(folder, "notes-20200101.tar.age", 10, 900)
+    _backup(folder, "fleetwright-20261220-000000.tar.age", 10, 1)
+    _run(folder, {"BACKUP_MAX_AGE_DAYS": "30"})
+    assert os.path.islink(link)
+    assert outside.exists()
+    assert os.path.exists(foreign)
