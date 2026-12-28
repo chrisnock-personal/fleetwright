@@ -6,6 +6,7 @@
 <title>{% block title %}FleetWright{% endblock %}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <script>
+  document.documentElement.classList.add("js"); // phone menus collapse only when they can be opened
   // Dark unless this browser picked light; set before paint so there's no flash.
   try { if (localStorage.getItem("fleetwright-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
 </script>
@@ -32,6 +33,14 @@
 {% block page %}
 <header class="top">
   <a class="brand" href="/">{{ brand_mark() }}<span>FleetWright</span></a>
+  <div class="phone-tools">
+    <button type="button" class="icon-btn" data-header-toggle="search" aria-label="Search" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+    <button type="button" class="icon-btn" data-header-toggle="menu" aria-label="Menu" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </div>
   <nav class="sections" aria-label="Sections">
     {% for href, text, key in nav %}
     <a href="{{ href }}" {% if active == key %}class="current" aria-current="page"{% endif %}>{{ text }}</a>
@@ -66,6 +75,37 @@
       try { localStorage.setItem("fleetwright-theme", next); } catch (e) {}
     });
   });
+  // Phone header: search and the account menu sit behind icon buttons, one open at a time.
+  (function () {
+    var header = document.querySelector("header.top");
+    if (!header) return;
+    var buttons = header.querySelectorAll("[data-header-toggle]");
+    function show(name) {
+      buttons.forEach(function (b) {
+        var on = b.dataset.headerToggle === name;
+        header.classList.toggle("show-" + b.dataset.headerToggle, on);
+        b.setAttribute("aria-expanded", on);
+      });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var name = b.getAttribute("aria-expanded") === "true" ? "" : b.dataset.headerToggle;
+        show(name);
+        if (name === "search") header.querySelector('input[type="search"]').focus();
+      });
+    });
+    header.addEventListener("keydown", function (e) {
+      var open = header.querySelector('[data-header-toggle][aria-expanded="true"]');
+      if (e.key === "Escape" && open) { show(""); open.focus(); }
+    });
+    // The section strip scrolls sideways on a phone: keep the current one in view.
+    var strip = header.querySelector("nav.sections"), current = strip.querySelector(".current");
+    if (current) strip.scrollLeft = current.offsetLeft + current.offsetWidth - strip.clientWidth + 16;
+    var pick = document.querySelector(".settings-pick");
+    if (pick) pick.addEventListener("click", function () {
+      pick.setAttribute("aria-expanded", pick.parentNode.classList.toggle("open"));
+    });
+  })();
   // "Select all" checkboxes: data-check-all="name" ticks every input[name=name].
   document.querySelectorAll("[data-check-all]").forEach(function (box) {
     box.addEventListener("change", function () {
