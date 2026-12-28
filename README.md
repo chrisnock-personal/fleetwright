@@ -176,10 +176,13 @@ each SSH connection.
 
 ## Container logs
 
-Each service's container log is capped by Docker at 4 files of 50 MB (200 MB)
-per service (`docker-compose.yml`). Docker's own log driver has no age limit,
-so the 30-day age limit is set on the host's journald, not in this repository.
-Check the server's journald settings to confirm it.
+Each service's container log is capped at 4 files of 50 MB (200 MB) per service
+(`docker-compose.yml`, `json-file` driver).
+
+The 30-day age limit is not enforced yet. The containers use the `json-file`
+driver, which journald does not manage, so journald settings on the host do not
+change how long these logs are kept. Changing the log driver is a separate
+decision.
 
 ## Updating agents
 
