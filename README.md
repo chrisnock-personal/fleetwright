@@ -174,6 +174,13 @@ backups made before the change: restoring one of them needs it in
 one, FleetWright says so to admins on every page rather than failing later on
 each SSH connection.
 
+## Container logs
+
+Each service's container log is capped by Docker at 4 files of 50 MB (200 MB)
+per service (`docker-compose.yml`). Docker's own log driver has no age limit,
+so the 30-day age limit is set on the host's journald, not in this repository.
+Check the server's journald settings to confirm it.
+
 ## Updating agents
 
 Agents from 0.3.0 on update themselves when told to. A host whose agent isn't
