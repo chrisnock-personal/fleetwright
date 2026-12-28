@@ -15,7 +15,8 @@ Run as a script it prints progress lines, then one final line:
 Operations
     facts                  what the host is (OS, kernel, boot id, instance id)
     scan                   refresh the package lists and list pending updates
-    apply  <selection>     install the updates a selection picks (JSON argument)
+    apply  <selection>     install the updates a selection picks (JSON argument),
+                           after checking free disk space
     reboot                 reboot in a few seconds, returning first
     auto_off               stop unattended-upgrades / dnf-automatic installing updates
 
@@ -41,7 +42,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -68,6 +69,17 @@ APT_OPTS = ["-o", "DPkg::Lock::Timeout=600", "-o", "Dpkg::Options::=--force-conf
 # includes them says exactly what is being withheld; apt elsewhere ignores the
 # option, so the two simulations match and nothing is reported.
 APT_PHASED_OPT = ["-o", "APT::Get::Always-Include-Phased-Updates=true"]
+
+
+# Free space an install needs, in MiB. /var and /boot are checked only when they are
+# their own filesystem (otherwise "/" covers them). The server sends its own values.
+MIN_FREE_MB = {"/": 2048, "/var": 2048, "/boot": 200}
+PROC_LOCKS = "/proc/locks"
+LOCK_FILES = {
+    "apt": ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock",
+            "/var/cache/apt/archives/lock"),
+    "dnf": ("/var/lib/rpm/.rpm.lock", "/usr/lib/sysimage/rpm/.rpm.lock"),
+}
 
 
 class OpError(Exception):
@@ -936,8 +948,65 @@ def op_scan(log=_print_log, refresh: bool = True, manage_snaps: bool = False,
             "snapd": snap, **s}
 
 
+# ─── Pre-flight ─────────────────────────────────────────────────────────────
+
+def low_disk(minimums: dict | None = None) -> list[str]:
+    """One line for each filesystem with less free space than an install needs."""
+    wanted = dict(MIN_FREE_MB)
+    for path, mb in (minimums if isinstance(minimums, dict) else {}).items():
+        if path in wanted and isinstance(mb, int):
+            wanted[path] = mb               # 0 turns that check off
+    low = []
+    for path, mb in wanted.items():
+        if mb <= 0 or (path != "/" and not os.path.ismount(path)):
+            continue
+        try:
+            free = shutil.disk_usage(path).free // (1024 * 1024)
+        except OSError:
+            continue
+        if free < mb:
+            low.append(f"{path} has {free} MB free, needs {mb} MB")
+    return low
+
+
+def package_lock(fam: str) -> tuple[str, int] | None:
+    """(program, pid) holding the package manager's lock, or None. Read from the
+    kernel's lock list, so the lock itself is never touched."""
+    inodes = set()
+    for path in LOCK_FILES.get(fam, ()):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        inodes.add(f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}")
+    try:
+        with open(PROC_LOCKS) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        # "1: POSIX  ADVISORY  WRITE 2214 08:02:1311 0 EOF"; a waiter has "->" after the number.
+        parts = line.split()
+        if len(parts) >= 6 and parts[1] != "->" and parts[5] in inodes and parts[4].isdigit():
+            pid = int(parts[4])
+            return _read(f"/proc/{pid}/comm") or "another process", pid
+    return None
+
+
+def preflight(fam: str, minimums: dict | None, log) -> None:
+    """Fail early on a full disk. A held lock is only reported: the install already
+    waits for it."""
+    held = package_lock(fam)
+    if held:
+        log(f"note: the package manager lock is held by {held[0]} (pid {held[1]})")
+    low = low_disk(minimums)
+    if low:
+        raise OpError("Not enough free disk space, nothing was installed: " + "; ".join(low))
+
+
 def op_apply(selection: dict, log=_print_log) -> dict:
     fam = family()
+    preflight(fam, selection.get("min_free_mb"), log)
     manage = bool(selection.get("manage_snaps"))
     before_scan = op_scan(log, refresh=True, manage_snaps=manage)
     chosen, skipped = select(before_scan["pending"], selection, selection.get("held") or [])

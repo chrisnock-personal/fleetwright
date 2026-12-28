@@ -13,7 +13,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
-from . import db, notify, ubuntu
+from . import config, db, notify, ubuntu
 from .db import J
 from .schedule import next_run
 
@@ -142,6 +142,7 @@ async def create_run(*, kind: str, title: str, actor: str, host_ids: list[int],
                 # pkgops needs to know whether snapd's auto-refreshes are held on this
                 # host, so a snap refresh in this run doesn't race a snapd refresh.
                 sel["manage_snaps"] = bool(h["manage_snaps"])
+                sel["min_free_mb"] = config.MIN_FREE_MB
                 args = {"selection": sel, "reboot": reboot}
             await conn.execute(
                 "INSERT INTO tasks (run_id, host_id, op, args, batch, status) VALUES (%s,%s,%s,%s,%s,%s)",

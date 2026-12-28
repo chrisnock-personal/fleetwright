@@ -345,6 +345,13 @@ See `.env.example`. The worker also takes `FLEETWRIGHT_SSH_CONCURRENCY` (50),
 `FLEETWRIGHT_SCAN_INTERVAL_MIN` (360), `FLEETWRIGHT_TASK_TIMEOUT` (3600 s) and
 `FLEETWRIGHT_REBOOT_WAIT` (600 s).
 
+Before installing, a host checks its free disk space and fails with the reason
+rather than stopping part way: 2048 MB on `/` and `/var`, 200 MB on `/boot`
+(the last two when they are their own filesystem). Change them with
+`FLEETWRIGHT_MIN_FREE_ROOT_MB`, `_VAR_MB` and `_BOOT_MB`; 0 turns a check off.
+A held package manager lock is noted in the run log. Agents need updating, and
+agentless hosts the installer run again, before they check.
+
 ### Remote Postgres over TLS
 
 The bundled `db` service is on the private compose network. If Postgres is on
