@@ -71,6 +71,11 @@ otherwise.
   current one finishes, stops when the failure limit is hit, and starts no
   new host once a maintenance window closes. Workers claim tasks with
   `FOR UPDATE SKIP LOCKED` and are woken by `NOTIFY`, so you can run several.
+- **Health check after patching** (Settings › Groups › Health check): an
+  optional http(s) address per group, asked by the server after each host is
+  patched and rebooted, with a timeout and retries. A host only counts as done,
+  and the next batch only starts, once it answers 2xx. A failure either stops
+  the run or counts toward its failure limit.
 - **Agents** keep one WebSocket open; they need no inbound port. They scan
   every `FLEETWRIGHT_SCAN_INTERVAL_MIN` (with jitter) and run only the
   operations pkgops offers, never arbitrary commands. Each keeps its own uuid

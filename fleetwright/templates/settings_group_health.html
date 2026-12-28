@@ -1,0 +1,43 @@
+{% extends "settings_base.html" %}
+{% block title %}{{ check.name }} · Patching · FleetWright{% endblock %}
+{% block settings %}
+<div><p class="hint"><a href="/settings/groups">Groups</a> › {{ check.name }} › Patching</p>
+  <h1>Health check</h1></div>
+<form class="card pad" method="post" action="/settings/groups/{{ check.group_id }}/patching">
+  {{ csrf_field() }}
+  <h2>Check that must pass before the next batch</h2>
+  <div class="field"><label for="hurl">URL</label>
+    <input class="input mono" id="hurl" name="url" value="{{ form.url }}" placeholder="https://app.example.net/health" autocomplete="off" spellcheck="false">
+    <span class="help">Asked by the FleetWright server after each host is patched (and rebooted). A 2xx answer passes. <code>{host}</code> becomes that host's address. Leave empty for no check. Don't put passwords or tokens in it.</span></div>
+  <div class="form-grid">
+    <div class="field"><label for="htimeout">Timeout (seconds)</label><input class="input" id="htimeout" name="timeout" value="{{ form.timeout }}" inputmode="numeric"></div>
+    <div class="field"><label for="hretries">Retries</label><input class="input" id="hretries" name="retries" value="{{ form.retries }}" inputmode="numeric">
+      <span class="help">10 seconds apart.</span></div>
+  </div>
+  <label class="check"><input type="checkbox" name="stop" value="1" {{ 'checked' if form.stop }}> Stop the batch if the check fails</label>
+  <p class="hint">No more hosts start in that run. Unticked, the failed host counts toward the run's failure limit.</p>
+  {# Save comes first in the page so Enter saves; it is drawn on the right. #}
+  <div class="actions-row" style="flex-direction:row-reverse;justify-content:flex-end">
+    <button class="btn primary" type="submit" name="action" value="save">Save</button>
+    <button class="btn" type="submit" name="action" value="test">Run check now</button>
+  </div>
+</form>
+{% if tried %}
+<section class="card pad" id="tried">
+  <h2>Check just now: {{ tried.passed }} / {{ tried.total }} passed</h2>
+  {% for r in tried.results %}
+  <p style="overflow-wrap:anywhere"><span class="{{ 'tone-good' if r.ok else 'tone-bad' }}">{{ 'Passed' if r.ok else 'Failed' }}</span>{% if r.host %} · {{ r.host }}{% endif %} · {{ r.detail }}</p>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="card pad">
+  <h2>Last run</h2>
+  {% if check.last_run %}
+  <div class="form-grid">
+    <div class="tile"><strong>{{ check.last_run.passed }} / {{ check.last_run.checked }}</strong><span class="hint">hosts passed</span></div>
+    <div class="tile"><strong>{{ check.last_run.batches_held }}</strong><span class="hint">batches held</span></div>
+  </div>
+  <p class="hint"><a href="/runs/{{ check.last_run.id }}">Run #{{ check.last_run.id }}: {{ check.last_run.title }}</a></p>
+  {% else %}<p class="empty">No run has used this check yet.</p>{% endif %}
+</section>
+{% endblock %}

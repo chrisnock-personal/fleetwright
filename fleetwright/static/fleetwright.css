@@ -91,7 +91,9 @@ main { max-width: 1360px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 32px) 4
 .provider .status { font-size: 13px; font-weight: 600; }
 .provider .regions { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tone-good { color: var(--good); } .tone-warn { color: var(--warn); } .tone-info { color: var(--info); }
-.tone-bad { color: var(--bad); } .tone-muted { color: var(--muted); }
+.tone-bad { color: var(--bad); }
+.tile { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.tile strong { font-size: 20px; } .tone-muted { color: var(--muted); }
 .dot::before { content: "●"; margin-right: 6px; }
 
 .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; align-items: start; }

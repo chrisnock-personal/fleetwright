@@ -13,7 +13,8 @@
           <form method="post" action="/settings/groups" class="actions-row">{{ csrf_field() }}<input type="hidden" name="id" value="{{ g.id }}">
             <input class="input" name="name" value="{{ g.name }}" aria-label="Name" style="max-width:220px">
             <input class="input" name="description" value="{{ g.description }}" aria-label="Description" placeholder="Description" style="max-width:320px">
-            <button class="btn small" type="submit">Save</button></form>
+            <button class="btn small" type="submit">Save</button>
+            <a class="btn small" href="/settings/groups/{{ g.id }}/patching" aria-label="Health check for {{ g.name }}">Health check</a></form>
         </td>
         <td class="num"><a href="/hosts?group={{ g.id }}">{{ g.hosts }}</a></td>
         <td><form method="post" action="/settings/groups/{{ g.id }}/delete" data-confirm="Delete the group {{ g.name }}? Its hosts stay, ungrouped.">{{ csrf_field() }}<button class="btn small danger" type="submit">Delete</button></form></td>
