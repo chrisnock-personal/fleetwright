@@ -307,9 +307,8 @@ copy of `pkgops.py` and uses no sudo.
   minutes).
 
   **Sole-admin recovery:** when the only admin is locked out, clear the lockout
-  from the host, where the web app runs: `docker compose exec web python -m
-  fleetwright.unlock admin@example.com` (without compose, run `python -m
-  fleetwright.unlock admin@example.com` with the web app's environment). It
+  from the host, where the web app runs: `docker compose exec web python -m fleetwright.unlock admin@example.com` (without compose, run
+  `python -m fleetwright.unlock admin@example.com` with the web app's environment). It
   forgets the failed sign-ins for that email from every address and changes no
   limit or password. A lost password still needs a setup link from another
   admin.
