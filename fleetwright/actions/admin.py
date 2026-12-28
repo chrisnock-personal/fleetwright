@@ -83,7 +83,7 @@ async def overview(who: Principal) -> dict:
                      (SELECT h.id, h.name, 'Failed', 'bad', COALESCE(t.detail, 'failed') || ' · ', t.finished_at, 2
                         FROM tasks t JOIN hosts h ON h.id = t.host_id
                        WHERE t.status = 'failed' AND t.finished_at > NOW() - INTERVAL '24 hours'
-                         AND t.op <> 'scan' ORDER BY t.finished_at DESC LIMIT 4)
+                         AND t.op NOT IN ('scan', 'preflight') ORDER BY t.finished_at DESC LIMIT 4)
                      UNION ALL
                      (SELECT h.id, h.name, 'Critical', 'warn', 'Critical security update waiting · scanned ',
                              h.last_scan_at, 3

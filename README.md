@@ -352,6 +352,11 @@ rather than stopping part way: 2048 MB on `/` and `/var`, 200 MB on `/boot`
 A held package manager lock is noted in the run log. Agents need updating, and
 agentless hosts the installer run again, before they check.
 
+**Apply security** and **Apply all** (on the Hosts page and a host's page) run the
+same two checks first and show the answers. A host short of space is skipped, a
+held lock is only a warning, and a host that couldn't be checked is left out
+unless you tick it. Schedules, the API and **Apply ticked now** start directly.
+
 ### Remote Postgres over TLS
 
 The bundled `db` service is on the private compose network. If Postgres is on

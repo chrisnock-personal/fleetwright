@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.8"
+VERSION = "0.3.9"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -1004,6 +1004,18 @@ def preflight(fam: str, minimums: dict | None, log) -> None:
         raise OpError("Not enough free disk space, nothing was installed: " + "; ".join(low))
 
 
+def op_preflight(minimums: dict | None = None, log=_print_log) -> dict:
+    """What an install would run into, without changing anything: filesystems short
+    of space and whoever holds the package manager lock."""
+    held = package_lock(family())
+    low = low_disk(minimums)
+    for line in low:
+        log(line)
+    if held:
+        log(f"the package manager lock is held by {held[0]} (pid {held[1]})")
+    return {"ok": True, "low": low, "lock": {"by": held[0], "pid": held[1]} if held else None}
+
+
 def op_apply(selection: dict, log=_print_log) -> dict:
     fam = family()
     preflight(fam, selection.get("min_free_mb"), log)
@@ -1078,6 +1090,11 @@ def main(argv: list[str]) -> int:
                              release_snaps=bool(arg.get("release_snaps")),
                              adopt_legacy_hold=bool(arg.get("adopt_legacy_hold")),
                              release_unowned_hold=bool(arg.get("release_unowned_hold")))
+        elif op == "preflight":
+            arg = json.loads(argv[1]) if len(argv) > 1 and argv[1] else {}
+            if not isinstance(arg, dict):
+                raise OpError("bad preflight arguments")
+            result = op_preflight(arg.get("min_free_mb"))
         elif op == "apply":
             result = op_apply(json.loads(argv[1]) if len(argv) > 1 else {"mode": "all"})
         elif op == "reboot":

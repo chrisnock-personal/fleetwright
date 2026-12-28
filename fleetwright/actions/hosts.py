@@ -102,7 +102,7 @@ async def get_host(who: Principal, host_id: int) -> dict:
         h["machine_id"], host_id) if h["machine_id"] else []
     h["active_task"] = await db.fetchone("""SELECT t.id, t.op, t.status, t.detail, t.run_id, r.title
                                              FROM tasks t LEFT JOIN runs r ON r.id = t.run_id
-                                            WHERE t.host_id = %s AND t.status IN ('queued','running')
+                                            WHERE t.host_id = %s AND t.status IN ('queued','running') AND t.op <> 'preflight'
                                             ORDER BY t.id LIMIT 1""", host_id)
     return h
 
@@ -141,7 +141,7 @@ async def history(who: Principal, host_id: int, *, since: Optional[datetime] = N
             ORDER BY id DESC LIMIT %s""", host_id, since, since, before_id, before_id, limit)
     tasks = await db.fetch("""SELECT t.id, t.op, t.status, t.detail, t.created_at, t.finished_at, t.run_id, r.title
                                 FROM tasks t LEFT JOIN runs r ON r.id = t.run_id
-                               WHERE t.host_id = %s ORDER BY t.id DESC LIMIT 12""", host_id)
+                               WHERE t.host_id = %s AND t.op <> 'preflight' ORDER BY t.id DESC LIMIT 12""", host_id)
     return {"changes": changes, "tasks": tasks}
 
 

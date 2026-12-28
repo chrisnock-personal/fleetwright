@@ -484,6 +484,10 @@ def _stamp(text: str) -> str:
 
 async def task_result(conn: AgentConn, task: dict, result: dict) -> None:
     ok = bool(result.get("ok"))
+    if task["op"] == "preflight":
+        # A check that couldn't run says nothing about the host's health: no last_error.
+        await fleet.finish_task(task["id"], ok, None if ok else str(result.get("error", "failed"))[:500], result)
+        return
     if not ok:
         await fleet.append_log(task["id"], _stamp(f"✗ {result.get('error', 'failed')}"))
         await db.execute("UPDATE hosts SET last_error = %s WHERE id = %s",

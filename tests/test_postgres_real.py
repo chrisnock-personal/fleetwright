@@ -287,3 +287,72 @@ def test_group_health_check_is_saved_and_its_last_run_counted(pg):
         assert (last["passed"], last["checked"], last["batches_held"]) == (0, 1, 2)
 
     pg.run_until_complete(go())
+
+
+def test_preflight_from_the_apply_button_to_the_run_against_real_postgres(pg, monkeypatch):
+    """#93: the SQL behind the check, the answers coming back, and Start."""
+    from fleetwright import gateway, preflight, sshrun, worker
+    from fleetwright.actions import hosts as host_actions
+    from fleetwright.actions import runs as run_actions
+    from fleetwright.actions.core import Principal
+
+    async def check():
+        async def host(name, mode="agent", version="0.4.5", connected=True):
+            return await db.fetchval(
+                """INSERT INTO hosts (name, mode, agent_version, agent_bundle, agent_connected)
+                   VALUES (%s, %s, %s, 'x', %s) RETURNING id""", name, mode, version, connected)
+
+        good, full = await host("good"), await host("full")
+        away = await host("away", connected=False)
+        slow = await host("slow")
+        ssh = await host("old-ssh", "ssh", None)
+        await db.execute("""INSERT INTO ssh_credentials (id, name, username, private_key_enc, public_key)
+                            VALUES (1, 'k', 'root', 'x', 'x')""")
+        await db.execute("UPDATE hosts SET credential_id = 1 WHERE id = %s", ssh)
+        who = Principal(user_id=1, name="Ada", role="admin")
+
+        token = await preflight.create("security", [good, full, away, slow, ssh], back="/hosts")
+        first = await preflight.load(token)
+        assert {h["name"]: h["state"] for h in first["hosts"]} == {
+            "good": "checking", "full": "checking", "away": "not_checked", "slow": "checking",
+            "old-ssh": "checking"}
+        # The check isn't shown as the host's work or history.
+        assert (await host_actions.get_host(who, good))["active_task"] is None
+        assert (await host_actions.history(who, good))["tasks"] == []
+
+        async def answer(host_id, result):
+            task = await db.fetchone("UPDATE tasks SET status = 'running' WHERE host_id = %s AND op = 'preflight' "
+                                     "RETURNING *", host_id)
+            await gateway.task_result(None, task, result)
+
+        await answer(good, {"ok": True, "low": [], "lock": {"by": "apt", "pid": 7}})
+        await answer(full, {"ok": True, "low": ["/ has 800 MB free, needs 2048 MB"], "lock": None})
+
+        async def old_script(host_row, op, arg, on_line, conn=None):
+            assert op == "preflight" and arg["min_free_mb"]["/"] == 2048
+            return {"ok": False, "error": "unknown operation preflight"}
+
+        monkeypatch.setattr(sshrun, "run_pkgops", old_script)
+        await worker.run_ssh_task(await db.fetchone(
+            "UPDATE tasks SET status = 'running' WHERE host_id = %s RETURNING *", ssh))
+        assert await db.fetchval("SELECT COUNT(*) FROM hosts WHERE last_error IS NOT NULL") == 0
+
+        # A host that doesn't answer in time is given up on.
+        await db.execute("UPDATE tasks SET created_at = NOW() - INTERVAL '2 minutes' WHERE op = 'preflight'")
+        done = await preflight.load(token)
+        assert {h["name"]: h["state"] for h in done["hosts"]} == {
+            "good": "ready", "full": "skipped", "away": "not_checked", "slow": "not_checked",
+            "old-ssh": "not_checked"}
+
+        ids = preflight.to_start(done, [str(good), str(full), str(slow)], [])
+        assert ids == [good]
+        assert await preflight.discard(token) == 5
+        assert await preflight.load(token) is None
+        run = await run_actions.start(who, kind="apply", target={"hosts": ids}, selection=done["selection"],
+                                      title=done["title"])
+        row = await db.fetchone("SELECT title, reboot FROM runs WHERE id = %s", run["run_id"])
+        assert row == {"title": "Security updates", "reboot": "never"}
+        assert [t["host_id"] for t in await db.fetch("SELECT host_id FROM tasks WHERE run_id = %s",
+                                                     run["run_id"])] == [good]
+
+    pg.run_until_complete(check())
