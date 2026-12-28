@@ -120,16 +120,19 @@ otherwise.
 [ntfy](https://ntfy.sh) when a run fails, stops early or misses its window, a
 host stays unreachable (for 30 minutes by default) and when it's back, a booked
 install needs approval, or a critical security update appears; optionally also
-when a run finishes cleanly, or when a host has needed a reboot for several days
-(7 by default, set on the same page; one message per host each time). Each channel picks its events and has a *Send
-test* button. Messages that pile up for a channel within a few seconds go out
-as one, so an outage across many hosts is one message. A failed send is
-retried with a growing delay for about four hours, and the channel shows the
-error. Webhooks get a JSON POST whose `text` field also makes it a Slack or
-Mattermost message; with a signing secret, each carries
-`X-FleetWright-Signature: sha256=<HMAC-SHA256 of the body>`. ntfy messages
-about problems are high priority. Passwords, secrets and tokens are stored
-encrypted. Links in messages use `FLEETWRIGHT_PUBLIC_URL`.
+when a run finishes cleanly, or when a host has needed a reboot for several
+days (7 by default, set on the same page; one message per host each time).
+
+Each channel picks its events and has a *Send test* button. Messages that pile
+up for a channel within a few seconds go out as one, so an outage across many
+hosts is one message. A failed send is retried with a growing delay for about
+four hours, and the channel shows the error.
+
+Webhooks get a JSON POST whose `text` field also makes it a Slack or Mattermost
+message; with a signing secret, each carries `X-FleetWright-Signature:
+sha256=<HMAC-SHA256 of the body>`. ntfy messages about problems are high
+priority. Passwords, secrets and tokens are stored encrypted. Links in messages
+use `FLEETWRIGHT_PUBLIC_URL`.
 
 ## Compliance report
 
@@ -189,21 +192,28 @@ decision.
 Agents from 0.3.0 on update themselves when told to. A host whose agent isn't
 the one this server hands out shows *Update to …* on its page, the hosts list
 has an *Agent outdated* filter, and **Settings → Agents** has an *Update N
-agents* button. An update is a normal run: one host first, then a tenth of
-them at a time, stopping at the first failure. Each agent fetches its two
-files over its own verified HTTPS connection, checks each against the SHA-256
-the server sent over the WebSocket, refuses any other file name and an agent
-that doesn't compile, saves the current files as `*.prev`, swaps them in and
-exits for the wrapper to start the new one. The wrapper is a small shell
-script installed outside the updatable bundle, and systemd starts it instead
-of Python directly. It empties `/run/fleetwright-agent/connected` on each
-start; the agent writes to it after its WebSocket session is really up. If
-that hasn't happened within 300 seconds (or the agent exits repeatedly), the
-wrapper restores the `*.prev` files and restarts the old agent. The server
-then sees the old version say hello and fails the task with *rolled back*, so
-the canary/failure limit still protects the rest of the fleet. The timeout
-can be changed with a `FLEETWRIGHT_AGENT_CONNECT_TIMEOUT` systemd drop-in.
-The task also fails if no agent connects within `FLEETWRIGHT_REBOOT_WAIT`.
+agents* button.
+
+An update is a normal run: one host first, then a tenth of them at a time,
+stopping at the first failure.
+
+Each agent fetches its two files over its own verified HTTPS connection, checks
+each against the SHA-256 the server sent over the WebSocket, refuses any other
+file name and an agent that doesn't compile, saves the current files as
+`*.prev`, swaps them in and exits for the wrapper to start the new one.
+
+The wrapper is a small shell script installed outside the updatable bundle, and
+systemd starts it instead of Python directly. It empties
+`/run/fleetwright-agent/connected` on each start; the agent writes to it after
+its WebSocket session is really up. If that hasn't happened within 300 seconds
+(or the agent exits repeatedly), the wrapper restores the `*.prev` files and
+restarts the old agent.
+
+The server then sees the old version say hello and fails the task with *rolled
+back*, so the canary/failure limit still protects the rest of the fleet. The
+timeout can be changed with a `FLEETWRIGHT_AGENT_CONNECT_TIMEOUT` systemd
+drop-in. The task also fails if no agent connects within
+`FLEETWRIGHT_REBOOT_WAIT`.
 
 The wrapper and service file are not part of a self-update, so an agent
 installed before this change needs the install command from **Settings →
@@ -276,26 +286,34 @@ copy of `pkgops.py` and uses no sudo.
 
 - **HTTPS by default**, self-signed on first start (naming the host in
   `FLEETWRIGHT_PUBLIC_URL` and `FLEETWRIGHT_TLS_NAMES`). **Settings → HTTPS**
-  shows the fingerprint, takes your own certificate and key (checked first;
-  the old pair comes back if the new one won't load) or makes a new
-  self-signed one. `FLEETWRIGHT_TLS=off` serves plain HTTP for a TLS proxy;
-  set `FLEETWRIGHT_TRUSTED_PROXIES` to that proxy's address so its
+  shows the fingerprint, takes your own certificate and key (checked first; the
+  old pair comes back if the new one won't load) or makes a new self-signed
+  one.
+
+  `FLEETWRIGHT_TLS=off` serves plain HTTP for a TLS proxy; set
+  `FLEETWRIGHT_TRUSTED_PROXIES` to that proxy's address so its
   `X-Forwarded-For` is believed. No one else's is (with HTTPS on, no one's by
-  default), so a client can't pick its own address to dodge the sign-in throttle.
+  default), so a client can't pick its own address to dodge the sign-in
+  throttle.
+
   With `FLEETWRIGHT_TLS=off` the default is `127.0.0.1`, so a proxy on the same
   host works as is. In the bundled compose setup, a proxy on the Docker host
   usually connects from the bridge gateway instead. Find that address with
   `docker network inspect <project>_default` (the `Gateway` under `IPAM`, for
   example `172.18.0.1`) and set `FLEETWRIGHT_TRUSTED_PROXIES` to it. Until you
   do, the startup log warns that forwarded addresses are being ignored.
-  Sign-in failures are also limited per account across all addresses (20 in 15 minutes).
+
+  Sign-in failures are also limited per account across all addresses (20 in 15
+  minutes).
+
   **Sole-admin recovery:** when the only admin is locked out, clear the lockout
-  from the host, where the web app runs:
-  `docker compose exec web python -m fleetwright.unlock admin@example.com`
-  (without compose, run `python -m fleetwright.unlock admin@example.com` with the
-  web app's environment). It forgets the failed sign-ins for that email from every
-  address and changes no limit or password. A lost password still needs a setup
-  link from another admin.
+  from the host, where the web app runs: `docker compose exec web python -m
+  fleetwright.unlock admin@example.com` (without compose, run `python -m
+  fleetwright.unlock admin@example.com` with the web app's environment). It
+  forgets the failed sign-ins for that email from every address and changes no
+  limit or password. A lost password still needs a setup link from another
+  admin.
+
   Session cookies are HTTPS-only whenever TLS is on.
 - **Agents verify the server during the TLS handshake**, before sending their
   token. The install command pins the server's public key
@@ -316,19 +334,23 @@ copy of `pkgops.py` and uses no sudo.
   host that has none.
 - **Secrets**: SSH private keys, notification secrets and the HTTPS private key
   are encrypted (Fernet, or a key-encrypted PEM for HTTPS, both from
-  `FLEETWRIGHT_SECRET_KEY`). New HTTPS keys are encrypted before they are
-  written; an older plaintext key (including a `key.pem.prev` left by an
-  upgrade) is encrypted on the next start, and a key from before a secret
-  change is re-encrypted from `FLEETWRIGHT_SECRET_KEY_PREVIOUS`. Backup copies
-  kept outside the app may still be plain. Because the password comes from
-  `FLEETWRIGHT_SECRET_KEY`, keep a copy of that secret with the volume backup
-  but store it separately from the volume: with both together, encryption
-  only protects against casual reading. Losing the secret loses the HTTPS
-  key, and a replacement certificate must be re-enrolled on every agent. If
-  none of the known keys opens it, HTTPS won't start and no new certificate is
-  made (agents trust this one). Agent tokens, enrolment tokens,
-  API tokens and setup links are stored only as SHA-256 hashes; passwords use
-  Argon2.
+  `FLEETWRIGHT_SECRET_KEY`).
+
+  New HTTPS keys are encrypted before they are written; an older plaintext key
+  (including a `key.pem.prev` left by an upgrade) is encrypted on the next
+  start, and a key from before a secret change is re-encrypted from
+  `FLEETWRIGHT_SECRET_KEY_PREVIOUS`. Backup copies kept outside the app may
+  still be plain.
+
+  Because the password comes from `FLEETWRIGHT_SECRET_KEY`, keep a copy of that
+  secret with the volume backup but store it separately from the volume: with
+  both together, encryption only protects against casual reading. Losing the
+  secret loses the HTTPS key, and a replacement certificate must be re-enrolled
+  on every agent. If none of the known keys opens it, HTTPS won't start and no
+  new certificate is made (agents trust this one).
+
+  Agent tokens, enrolment tokens, API tokens and setup links are stored only as
+  SHA-256 hashes; passwords use Argon2.
 - **Accounts**: no default password. The first admin needs the setup code
   from the log; others get single-use setup links. Roles: admin, operator,
   viewer, checked in one place for the pages and the API alike. Every change
