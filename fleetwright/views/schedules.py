@@ -72,11 +72,13 @@ async def _policy_page(request: Request, p: dict, errors: Optional[list] = None,
     tags = [r["tag"] for r in await db.fetch("SELECT DISTINCT unnest(tags) AS tag FROM hosts ORDER BY 1")]
     runs = await db.fetch("SELECT * FROM runs WHERE policy_id = %s ORDER BY id DESC LIMIT 8", p["id"]) \
         if p.get("id") else []
+    host_ids = [int(h) for h in ((p.get("target") or {}).get("hosts") or [])]
+    host_rows = await db.fetch("SELECT id, name FROM hosts WHERE id = ANY(%s) ORDER BY name", host_ids) if host_ids else []
     try:
         pv = await sched.preview(who(request), p["target"], p["selection"])
     except ActionError:
         pv = {"hosts": 0, "updates": 0, "affected": 0, "reboot_hosts": 0}
-    return render(request, "policy.html", p=p, groups=groups, tags=tags, weekdays=WEEKDAYS, errors=errors or [],
+    return render(request, "policy.html", p=p, groups=groups, tags=tags, host_rows=host_rows, weekdays=WEEKDAYS, errors=errors or [],
                   preview=pv, runs=runs, http_status=status, severities=fleet.SEVERITIES, kinds=fleet.KINDS)
 
 

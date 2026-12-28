@@ -69,7 +69,7 @@
         <select id="on_window_close" name="on_window_close">{% for v, t in WINDOW_CLOSE_OPTIONS.items() %}<option value="{{ v }}" {{ 'selected' if form.get('on_window_close') == v }}>{{ t }}</option>{% endfor %}</select></div>
     </div>
 
-    <div data-show-if="when=repeat">
+    <div data-show-if="when=repeat" class="repeat-stack">
       <fieldset class="field">
         <legend>Repeats</legend>
         <div class="radios" style="margin-top:6px">
@@ -94,9 +94,8 @@
       </div>
       <div class="preview" aria-label="Next runs">
         <strong>Next 3 runs</strong>
-        {% if form.get('preview') %}
-        <ul style="margin:6px 0 0; padding:0">{% for r in form.get('preview') %}<li>{{ r }}</li>{% endfor %}</ul>
-        {% else %}<p style="margin:6px 0 0">Pick at least one day to see the next runs.</p>{% endif %}
+        <ul id="preview-list" class="preview-list">{% for r in form.get('preview') or [] %}<li>{{ r }}</li>{% endfor %}</ul>
+        <p id="preview-empty" style="margin:6px 0 0" {{ 'hidden' if form.get('preview') }}>Pick at least one day to see the next runs.</p>
         <span class="sample">Saved as an auto-install policy; pause or remove it on Schedules.</span>
       </div>
     </div>
@@ -115,4 +114,47 @@
       <button class="btn primary" type="submit" data-show-if="when=repeat">Save repeating window</button></div></div>
   </form>
 </main>
+{% endblock %}
+{% block scripts %}
+<script>
+// The "Next 3 runs" list follows the fields as they change (same rules as the server's preview, UTC).
+(function () {
+  var list = document.getElementById("preview-list"), empty = document.getElementById("preview-empty");
+  if (!list) return;
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function radio(name) { var e = document.querySelector('[name="' + name + '"]:checked'); return e ? e.value : "weekly"; }
+  function days() {
+    return Array.prototype.map.call(document.querySelectorAll('[name="weekdays"]:checked'), function (e) { return Number(e.value); });
+  }
+  function runs() {
+    var repeat = radio("repeat"), wanted = days();
+    if (repeat === "weekly" && !wanted.length) return [];
+    var at = (document.getElementById("at_time").value || "02:00").split(":");
+    var h = parseInt(at[0], 10), m = parseInt(at[1], 10);
+    var mins = parseInt(document.getElementById("window_minutes").value, 10) || 120;
+    var now = new Date(), day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())), out = [];
+    for (var i = 0; i < 800 && out.length < 3; i++, day.setUTCDate(day.getUTCDate() + 1)) {
+      if (repeat === "weekly" && wanted.indexOf((day.getUTCDay() + 6) % 7) < 0) continue;
+      if (repeat === "monthly" && day.getUTCDate() !== 1) continue;
+      var start = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), h, m));
+      if (start <= now) continue;
+      var end = new Date(start.getTime() + mins * 60000);
+      out.push(DAYS[start.getUTCDay()] + " " + pad(start.getUTCDate()) + " " + MONTHS[start.getUTCMonth()] + " " +
+        start.getUTCFullYear() + ", " + pad(h) + ":" + pad(m) + "–" + pad(end.getUTCHours()) + ":" + pad(end.getUTCMinutes()));
+    }
+    return out;
+  }
+  function update() {
+    var r = runs();
+    list.textContent = "";
+    r.forEach(function (text) { var li = document.createElement("li"); li.textContent = text; list.appendChild(li); });
+    empty.hidden = r.length > 0;
+  }
+  document.addEventListener("change", update);
+  document.addEventListener("input", update);
+  update();
+})();
+</script>
 {% endblock %}

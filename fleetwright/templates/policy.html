@@ -23,7 +23,6 @@
     <form class="card pad wide" method="post" action="/schedules/policies/save" style="gap:20px">
       {{ csrf_field() }}
       {% if p.id %}<input type="hidden" name="id" value="{{ p.id }}">{% endif %}
-      {% for h in (tgt.hosts or []) %}<input type="hidden" name="hosts" value="{{ h }}">{% endfor %}
       <div class="row-head">
         <div class="field" style="flex:1 1 300px"><label for="name">Name</label><input class="input" id="name" name="name" value="{{ p.name }}" placeholder="Security nightly" required></div>
         <label class="check" style="margin-top:22px"><input type="checkbox" class="switch" name="enabled" value="1" {{ 'checked' if p.enabled }}> Switched on</label>
@@ -61,6 +60,12 @@
         {% if groups %}
         <div class="checks" style="margin-top:6px">
           {% for g in groups %}<label class="checkbox"><input type="checkbox" name="groups" value="{{ g.id }}" {{ 'checked' if g.id in (tgt.groups or []) }}>{{ g.name }}</label>{% endfor %}
+        </div>
+        {% endif %}
+        {% if host_rows %}
+        <span class="help" style="margin-top:6px">Specific hosts. Untick one to remove it from this policy.</span>
+        <div class="checks" style="margin-top:6px">
+          {% for h in host_rows %}<label class="checkbox mono"><input type="checkbox" name="hosts" value="{{ h.id }}" checked>{{ h.name }}</label>{% endfor %}
         </div>
         {% endif %}
       </fieldset>

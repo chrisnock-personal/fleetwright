@@ -5,6 +5,7 @@ FW_SHOTS when it is set. Skipped when Playwright or a Chromium build is not avai
 """
 
 import os
+from datetime import time as dtime
 import sys
 from pathlib import Path
 
@@ -83,5 +84,83 @@ def test_remove_asks_inline_and_keep_closes_it(browser, tmp_path, width):
         shot(pg, f"schedules-remove-{width}.png")
         box.get_by_role("button", name="Keep it").click()
         assert not box.is_visible()
+    finally:
+        ctx.close()
+
+
+# --- #117 review: the preview follows the fields; a repeat's hosts can be seen and removed ----
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_next_runs_follow_the_days_time_and_length_before_saving(browser, tmp_path, width):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **book_ctx(sample_book_form(when="repeat"))), width)
+    try:
+        pg.get_by_label("Repeating", exact=True).check()
+        pg.locator('[name="weekdays"][value="1"]').uncheck()   # Tue off
+        pg.locator('[name="weekdays"][value="3"]').check()     # Thu on
+        pg.locator("#at_time").fill("18:30")
+        pg.locator("#window_minutes").select_option("240")       # 4 hours
+        items = pg.locator("#preview-list li").all_inner_texts()
+        assert len(items) == 3, items
+        for text in items:
+            assert text.startswith("Thu "), text
+            assert ", 18:30–22:30" in text, text
+        assert not pg.locator("#preview-empty").is_visible()
+        shot(pg, f"book-preview-{width}.png")
+
+        pg.get_by_label("Every month", exact=True).check()     # monthly runs on day 1
+        days = pg.locator("#preview-list li").all_inner_texts()
+        assert len(days) == 3 and all(" 01 " in t for t in days), days
+
+        pg.get_by_label("Every week", exact=True).check()
+        for w in ["0", "1", "2", "3", "4", "5", "6"]:
+            pg.locator(f'[name="weekdays"][value="{w}"]').uncheck()
+        assert pg.locator("#preview-list li").count() == 0
+        assert pg.locator("#preview-empty").is_visible()
+        assert sideways_overflow(pg) <= 0
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_repeat_fields_are_spaced_and_preview_bullets_sit_inside_the_box(browser, tmp_path, width):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **book_ctx(sample_book_form(when="repeat"))), width)
+    try:
+        repeats = pg.locator("fieldset").filter(has=pg.locator("legend", has_text="Repeats")).first.bounding_box()
+        days = pg.locator("fieldset").filter(has=pg.locator("legend", has_text="On these days")).first.bounding_box()
+        assert days["y"] - (repeats["y"] + repeats["height"]) >= 12
+        box = pg.locator(".preview").first.bounding_box()
+        for li in pg.locator("#preview-list li").all():
+            assert li.bounding_box()["x"] >= box["x"]
+        assert sideways_overflow(pg) <= 0
+    finally:
+        ctx.close()
+
+
+def policy_ctx(**over):
+    p = {"id": 9, "name": "Tue DB hosts", "enabled": True,
+         "selection": {"mode": "kinds", "kinds": ["security"], "min_severity": "", "include": [], "exclude": []},
+         "target": {"all": False, "hosts": [1, 2], "groups": [], "tags": [], "exclude_tags": []},
+         "repeat": "weekly", "weekdays": [1], "monthday": 1, "at_time": dtime(2, 0),
+         "window_minutes": 120, "max_hours": 4, "batch_size": 1, "batch_percent": 0, "canary": False,
+         "max_failures": 2, "reboot": "if_needed"}
+    p.update(over)
+    return dict(name="policy.html", p=p, groups=[], tags=[], weekdays=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                host_rows=[{"id": 1, "name": "db-1"}, {"id": 2, "name": "db-2"}], errors=[], runs=[],
+                preview={"updates": 0, "affected": 0, "hosts": 2, "reboot_hosts": 0}, severities=["low", "critical"],
+                kinds=["security", "kernel"])
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_a_repeat_shows_its_hosts_and_unticking_one_removes_it(browser, tmp_path, width):
+    ctx, pg = open_html(browser, tmp_path, page("operator", **policy_ctx()), width)
+    try:
+        assert pg.get_by_label("db-1", exact=True).is_checked()
+        assert pg.get_by_label("db-2", exact=True).is_checked()
+        assert pg.locator('input[type="hidden"][name="hosts"]').count() == 0
+        shot(pg, f"policy-hosts-{width}.png")
+        pg.get_by_label("db-2", exact=True).uncheck()
+        posted = pg.evaluate("() => Array.from(new FormData(document.querySelector('form[action=\"/schedules/policies/save\"]')).getAll('hosts'))")
+        assert posted == ["1"]
+        assert sideways_overflow(pg) <= 0
     finally:
         ctx.close()

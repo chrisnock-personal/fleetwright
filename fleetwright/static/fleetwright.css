@@ -407,6 +407,8 @@ pre.log { margin: 0; padding: 16px 20px; background: var(--log); font: 12.5px/1.
 .radios input { accent-color: var(--accent); margin: 0; }
 .preview { padding: 12px 14px; border-radius: 10px; background: var(--info-bg); font-size: 13px; color: var(--text2); display: flex; flex-direction: column; gap: 4px; }
 .preview b { color: var(--text); font-weight: 600; }
+.preview-list { margin: 6px 0 0; padding-left: 20px; }
+.repeat-stack { display: grid; gap: 20px; }
 .opt { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; }
 .opt input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
 .opt span { display: flex; flex-direction: column; gap: 2px; }
