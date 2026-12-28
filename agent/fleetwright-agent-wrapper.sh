@@ -102,6 +102,12 @@ while :; do
         sleep "$INTERVAL"
     done
 
+    # The agent can write the marker and exit between the checks above (a
+    # planned exit after an update is quick). Look once more before judging it.
+    if [ -s "$MARKER" ]; then
+        connected=1
+    fi
+
     if [ "$connected" -eq 1 ]; then
         # A start that connected is a good one. The agent may then exit on
         # purpose after an update (os._exit(0)) or be restarted by systemd;
