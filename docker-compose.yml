@@ -1,8 +1,9 @@
 name: fleetwright
 
 # Container logs: json-file keeps at most 4 x 50 MB (200 MB) per service, then
-# rotates. Docker's json-file driver has no age limit, so the 30-day log age
-# limit is not enforced by this file.
+# rotates. The 30-day age limit is not enforced yet: this json-file driver is
+# not managed by journald, so journald settings do not apply. See the README,
+# "Container logs".
 x-container-logs: &container-logs
   driver: json-file
   options:
