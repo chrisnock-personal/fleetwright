@@ -1,7 +1,7 @@
 """Browser tests: screens with no earlier real browser check fit a phone and a desktop.
 
 Each page is opened at 360, 390 and 1280 px against the same sample server as
-test_notifications_ui.py. Hosts pages are left out: the sample server does not serve them. Checks: the heading is visible, there is no sideways
+test_notifications_ui.py. Checks: the heading is visible, there is no sideways
 scroll, and the page raises no JavaScript errors.
 
     python3 -m pytest -q tests/browser
@@ -12,6 +12,7 @@ import test_notifications_ui as ui
 base_url, page = ui.base_url, ui.page
 
 SCREENS = [
+    ("/hosts", "Hosts"),
     ("/runs", "Runs"),
     ("/settings/agents", "Agents"),
     ("/settings/audit", "Audit log"),

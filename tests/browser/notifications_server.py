@@ -9,6 +9,7 @@ Not used in production: nothing imports this module except the browser tests.
 """
 
 import sys
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -78,6 +79,8 @@ async def fetchval(sql, *args):
 
 
 async def fetchone(sql, *args):
+    if "COUNT(*) FILTER" in sql:  # the hosts page's counts: the sample server has no hosts
+        return defaultdict(int)
     if "FROM groups WHERE id" in sql:
         return next((dict(g) for g in STORE["groups"] if g["id"] == args[0]), None)
     if "FROM runs r JOIN tasks t" in sql:
