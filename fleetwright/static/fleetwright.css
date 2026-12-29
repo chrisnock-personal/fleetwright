@@ -537,3 +537,16 @@ details.inline-confirm[open] > summary { text-decoration: none; }
   .preflight-actions { flex-direction: column; }
   .preflight-actions .btn { width: 100%; }
 }
+
+/* Retention card on Settings > Backups (issue #99) */
+.ret-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 20px; }
+.ret-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ret-field label { font-size: 13px; font-weight: 600; color: var(--text2); }
+.ret-row { display: flex; align-items: center; gap: 8px; }
+.ret-row .input { width: 110px; }
+.ret-help { font-size: 12px; color: var(--muted); margin: 0; }
+.ret-rule { font-size: 13px; color: var(--text2); margin: 0; }
+.ret-now { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.ret-now small { font-size: 12px; color: var(--muted); }
+.ret-now .btn { min-height: 44px; }
+@media (max-width: 560px) { .ret-field, .ret-row .input { width: 100%; } .ret-row { flex-wrap: wrap; } }

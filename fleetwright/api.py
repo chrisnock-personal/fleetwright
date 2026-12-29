@@ -895,6 +895,23 @@ async def backups(who: Principal = Who):
     return ok(await admin.backup_status(who))
 
 
+class RetentionIn(Body):
+    days: int = Field(description="Keep finished runs and their logs this many days, 1 to 36500")
+    max_gb: Optional[int] = Field(None, description="Size limit in GB, 1 to 100000; null for no limit")
+
+
+@api.get("/retention", tags=["settings"], summary="Run retention limits and the finished-run output held now")
+@uses("retention.status")
+async def retention_get(who: Principal = Who):
+    return ok(await admin.retention_status(who))
+
+
+@api.put("/retention", tags=["settings"], summary="Set the run retention limits")
+@uses("retention.save")
+async def retention_put(body: RetentionIn, who: Principal = Who):
+    return ok(await admin.save_retention(who, body.days, body.max_gb))
+
+
 class CertIn(Body):
     cert_pem: str = Field(description="The certificate, followed by any chain")
     key_pem: str

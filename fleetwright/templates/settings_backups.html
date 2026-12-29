@@ -16,6 +16,16 @@
   <p class="flash warn">No backups have been made. Nothing would survive losing this server's disk.</p>
   {% endif %}
 </section>
+<form class="card pad" id="retention" method="post" action="/settings/backups/retention">
+  {{ csrf_field() }}
+  <h2>Retention</h2>
+  <p class="ret-rule">Logs and saved data older than the age limit are deleted. When the size limit is reached, the oldest items are deleted first.</p>
+  <div class="ret-fields">
+    <div class="ret-field"><label for="r-age">Keep for</label><div class="ret-row"><input id="r-age" class="input" name="days" value="{{ retention.days }}" inputmode="numeric"><span>days</span></div><p class="ret-help">Default 90.</p></div>
+    <div class="ret-field"><label for="r-size">Maximum size</label><div class="ret-row"><input id="r-size" class="input" name="max_gb" value="{{ retention.max_gb or '' }}" inputmode="numeric" placeholder="No limit"><span>GB</span></div><p class="ret-help">Logs and saved data together. Empty: no size limit.</p></div>
+  </div>
+  <div class="ret-now"><small>Now using {{ (retention.used_bytes / 1073741824)|round(1) }} GB{% if retention.max_gb %} of {{ retention.max_gb }} GB · oldest deleted first when full{% else %} · no size limit, so nothing is deleted for size{% endif %}</small><button class="btn primary" type="submit">Save retention</button></div>
+</form>
 <section class="card pad">
   <h2>Setting up backups</h2>
   <ol class="steps">

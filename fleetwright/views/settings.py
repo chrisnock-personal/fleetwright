@@ -243,8 +243,20 @@ async def notification_options(request: Request):
 @router.get("/settings/backups", response_class=HTMLResponse)
 async def backups_page(request: Request):
     r = await admin.backup_status(who(request))
+    ret = await admin.retention_status(who(request))
     return render(request, "settings_backups.html", section="backups", status=r["backup"],
-                  key_status=r["secret_key"], previous=r["secret_key"]["previous_keys"])
+                  key_status=r["secret_key"], previous=r["secret_key"]["previous_keys"], retention=ret)
+
+
+@router.post("/settings/backups/retention")
+async def backups_retention_save(request: Request):
+    form = await form_data(request)
+    r, bounce = await attempt(request, admin.save_retention(who(request), form.get("days", ""),
+                                                            form.get("max_gb", "")), "/settings/backups")
+    if bounce:
+        return bounce
+    flash(request, "Retention saved.")
+    return redirect("/settings/backups")
 
 
 # ─── Users ──────────────────────────────────────────────────────────────────

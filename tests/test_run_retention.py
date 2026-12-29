@@ -111,3 +111,33 @@ def test_zero_limits_turn_culling_off(pg, monkeypatch):
     newer = _run(loop, url, 5)
     assert _cull(loop) == {}
     assert _ids(url) == {old, newer}
+
+
+def test_limits_saved_on_the_page_win_over_the_environment(pg):
+    loop, url = pg
+    # The environment says 365 days; the saved choice says 30. The saved one applies.
+    loop.run_until_complete(retention.save_limits(30, 0))
+    assert loop.run_until_complete(retention.limits()) == {"days": 30, "max_mb": 0}
+    _run(loop, url, 40)  # removed
+    recent = _run(loop, url, 20)
+    _cull(loop)
+    assert _ids(url) == {recent}
+
+
+def test_saved_size_limit_applies_when_no_limit_was_in_the_environment(pg, monkeypatch):
+    loop, url = pg
+    monkeypatch.setattr(config, "RUN_MAX_MB", 0)
+    loop.run_until_complete(retention.save_limits(36500, 1))
+    _run(loop, url, 30, log=secrets.token_hex(1_500_000))  # oldest: removed
+    _run(loop, url, 20, log=secrets.token_hex(1_500_000))  # middle: removed
+    newest = _run(loop, url, 10, log=secrets.token_hex(1_500_000))
+    _cull(loop)
+    assert _ids(url) == {newest}
+
+
+def test_finished_bytes_counts_only_finished_runs(pg):
+    loop, url = pg
+    _run(loop, url, 5, status="running", task_status="running", log="x" * 200_000)
+    assert loop.run_until_complete(retention.finished_bytes()) == 0
+    _run(loop, url, 5, log="x" * 200_000)
+    assert loop.run_until_complete(retention.finished_bytes()) > 0
