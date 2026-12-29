@@ -161,7 +161,15 @@ mean enrolling every agent again.
    `docker compose --profile backup run --rm backup now`.
 
 **Settings → Backups** shows the last backup, and the "backup" notification
-event reports a failed backup or none for over a day. To restore, on the new or
+event reports a failed backup or none for over a day. Backups older than
+`BACKUP_MAX_AGE_DAYS` (90) are deleted; the newest is always kept, and
+`BACKUP_MAX_GB` (0, off) caps the folder's size.
+
+**Retention** (same page) sets how long finished runs and their logs are kept:
+90 days by default (`FLEETWRIGHT_RUN_RETENTION_DAYS`), and an optional size limit
+(`FLEETWRIGHT_RUN_MAX_MB`, off by default). Running or unfinished runs are never
+removed, and the newest finished run is always kept. A value saved on the page
+wins over the environment. To restore, on the new or
 repaired server with the old `.env`:
 `backup/restore.sh fleetwright-….tar.age fleetwright-backup.key`. It replaces
 the database and the certificate, then starts FleetWright; agents reconnect by

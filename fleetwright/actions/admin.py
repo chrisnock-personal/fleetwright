@@ -13,7 +13,7 @@ from typing import Optional
 
 import asyncssh
 
-from .. import config, db, fleet, gateway, health, notify, security, tls
+from .. import config, db, fleet, gateway, health, notify, retention, security, tls
 from ..db import J
 from .core import ROLES, Principal, action, invalid, not_found
 
@@ -606,6 +606,28 @@ async def notification_options(who: Principal, unreachable_minutes: Optional[int
 
 
 # ─── Backups and the secret key ─────────────────────────────────────────────
+
+@action("retention.status", "admin")
+async def retention_status(who: Principal) -> dict:
+    """The run retention limits in effect, and how much finished-run output is held now."""
+    current = await retention.limits()
+    return {"days": current["days"], "max_gb": current["max_mb"] // 1024 if current["max_mb"] else None,
+            "used_bytes": await retention.finished_bytes()}
+
+
+@action("retention.save", "admin")
+async def save_retention(who: Principal, days, max_gb=None) -> dict:
+    """Keep finished runs and their logs for `days`; `max_gb` caps their size (None or empty: no cap)."""
+    try:
+        d = retention.clean_days(days)
+        gb = retention.clean_max_gb(max_gb)
+    except ValueError as e:
+        raise invalid(str(e))
+    await retention.save_limits(d, 0 if gb is None else gb * 1024)
+    await db.audit(who.actor, f"Finished runs kept for {d} days; size limit "
+                              + (f"{gb} GB" if gb is not None else "none"))
+    return {"days": d, "max_gb": gb}
+
 
 @action("backups.status", "admin")
 async def backup_status(who: Principal) -> dict:

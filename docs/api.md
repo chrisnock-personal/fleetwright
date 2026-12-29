@@ -211,6 +211,8 @@ or the legacy alias `stop`, which behaves exactly like `finish_started` — stop
 | Endpoint | Role | What it does |
 |---|---|---|
 | `GET /backups` | Admin | The last backup and the secret key's state at this process's start. |
+| `GET /retention` | Admin | The run retention limits in effect, and the finished-run output held now. |
+| `PUT /retention` | Admin | Set the limits: `days` (1 to 36500) and `max_gb` (1 to 100000, or null for no size limit). |
 
 ### HTTPS
 

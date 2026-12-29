@@ -9,7 +9,7 @@
 #
 # Settings (from .env): BACKUP_AGE_RECIPIENTS (required; age1… or ssh-ed25519/ssh-rsa
 # public keys, comma-separated), BACKUP_AT (default 03:30), BACKUP_KEEP (default 14),
-# BACKUP_MAX_AGE_DAYS and BACKUP_MAX_GB (both default 0: off; the newest backup is always kept).
+# BACKUP_MAX_AGE_DAYS (default 90; 0 turns it off) and BACKUP_MAX_GB (default 0: off). The newest backup is always kept.
 # Each run writes its outcome to FleetWright's settings table (key backup_status).
 set -eu
 umask 077
@@ -39,7 +39,7 @@ status() {   # status <ok:true|false> <file> <size> <message>
 # Age and size limits for backups. Both are off unless set (owner decides); the newest
 # backup is always kept. Oldest removed first; whichever limit is hit first applies.
 cull_backups() {
-    days=${BACKUP_MAX_AGE_DAYS:-0}
+    days=${BACKUP_MAX_AGE_DAYS:-90}
     gb=${BACKUP_MAX_GB:-0}
     [ "$days" -gt 0 ] || [ "$gb" -gt 0 ] || return 0
     files=$(ls -1tr "$DIR"/fleetwright-*.tar.age 2>/dev/null) || return 0
