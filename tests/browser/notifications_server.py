@@ -160,6 +160,18 @@ def install():
     async def enroll_tokens_route():
         return {"count": len(STORE.get("enroll_tokens", []))}
 
+    # The overview page with made-up status numbers (its real queries need the database).
+    @web.app.get("/overview-sample")
+    async def overview_sample(request: Request):
+        return web.render(
+            request, "overview.html",
+            t={"hosts": 12, "agents": 8, "ssh": 4, "with_updates": 3, "with_security": 1, "reboot": 2,
+               "unreachable": 1, "unreachable_agent": 1, "last_scan": None},
+            pkgs={"pending": 40, "advisories": 5, "critical_hosts": 1},
+            runs24={"active": 0, "failed": 0, "runs": 0}, groups=[], runs=[],
+            days=[{"day": datetime(2026, 12, 16 + i).date(), "hosts": i % 3, "failed": 0} for i in range(14)], peak=2,
+            oses=[], top_os=1, attention=[])
+
     @web.app.get("/__test/reset")
     async def reset_route():
         reset()

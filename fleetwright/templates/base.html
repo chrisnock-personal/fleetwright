@@ -42,10 +42,20 @@
     </button>
   </div>
   <nav class="sections" aria-label="Sections">
-    {% for href, text, key in nav %}
+    {% for href, text, key in nav[:3] %}
     <a href="{{ href }}" {% if active == key %}class="current" aria-current="page"{% endif %}>{{ text }}</a>
     {% endfor %}
-    {% if may('keys.list') %}<a href="/settings" {% if active == 'settings' %}class="current" aria-current="page"{% endif %}>Settings</a>{% endif %}
+    {# On a phone the tabs past the first three sit under More (under 480 px); on desktop they show inline. #}
+    {% set more_keys = ["schedules", "reports", "settings"] %}
+    <div class="nav-more">
+      <button type="button" class="nav-more-btn{% if active in more_keys %} current{% endif %}" aria-expanded="false" aria-controls="nav-more-list">More</button>
+      <div class="nav-more-list" id="nav-more-list">
+        {% for href, text, key in nav[3:] %}
+        <a href="{{ href }}" {% if active == key %}class="current" aria-current="page"{% endif %}>{{ text }}</a>
+        {% endfor %}
+        {% if may('keys.list') %}<a href="/settings" {% if active == 'settings' %}class="current" aria-current="page"{% endif %}>Settings</a>{% endif %}
+      </div>
+    </div>
   </nav>
   <div class="tools">
     <form class="search" method="get" action="/hosts" role="search">
@@ -104,6 +114,24 @@
     var pick = document.querySelector(".settings-pick");
     if (pick) pick.addEventListener("click", function () {
       pick.setAttribute("aria-expanded", pick.parentNode.classList.toggle("open"));
+    });
+  })();
+  // Phone tabs: More opens the tabs that don't fit; Escape or a tap outside closes it.
+  (function () {
+    var more = document.querySelector(".nav-more");
+    if (!more) return;
+    var btn = more.querySelector(".nav-more-btn"), list = more.querySelector(".nav-more-list");
+    function set(open) {
+      more.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", open);
+      if (open) list.style.top = (btn.getBoundingClientRect().bottom + 6) + "px";
+    }
+    btn.addEventListener("click", function () { set(!more.classList.contains("open")); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && more.classList.contains("open")) { set(false); btn.focus(); }
+    });
+    document.addEventListener("click", function (e) {
+      if (more.classList.contains("open") && !more.contains(e.target)) set(false);
     });
   })();
   // "Select all" checkboxes: data-check-all="name" ticks every input[name=name].

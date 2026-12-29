@@ -40,7 +40,7 @@
   </section>
   {% endif %}
 
-  <div class="kpis">
+  <div class="kpis kpis-status">
     {# One pattern per tile: the number, what it counts, then the next step (#95). Detail is in the tooltip. #}
     <a class="card kpi" href="/hosts?status=updates" title="{{ pkgs.pending|num }} package updates pending" style="text-decoration:none;color:inherit">
       <div class="row"><span class="value {{ 'tone-warn' if t.with_updates else '' }}">{{ t.with_updates|num }}</span></div>
