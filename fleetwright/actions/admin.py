@@ -186,6 +186,14 @@ def _checked_health(url: str, timeout, retries) -> tuple[str, int, int]:
     return url, timeout, retries
 
 
+def _checked_service(service) -> str:
+    service = (service or "").strip()
+    problem = health.service_problem(service)
+    if problem:
+        raise invalid(problem)
+    return service
+
+
 @action("groups.health", "admin")
 async def group_health(who: Principal, group_id: int) -> dict:
     """A group's health check, and how it did in the last run that used it."""
@@ -202,20 +210,24 @@ async def group_health(who: Principal, group_id: int) -> dict:
                            WHERE x.result->'health'->>'group_id' = %s)
               AND t.result->'health'->>'group_id' = %s
             GROUP BY r.id""", str(group_id), str(group_id))
-    return {"group_id": group_id, "name": g["name"], "url": g["health_url"], "timeout": g["health_timeout"],
-            "retries": g["health_retries"], "stop": g["health_stop"], "last_run": last}
+    return {"group_id": group_id, "name": g["name"], "url": g["health_url"], "service": g["health_service"],
+            "timeout": g["health_timeout"], "retries": g["health_retries"], "stop": g["health_stop"],
+            "last_run": last}
 
 
 @action("groups.save_health", "admin")
 async def save_group_health(who: Principal, group_id: int, url: str = "", timeout: int = 30,
-                            retries: int = 3, stop: bool = True) -> dict:
+                            retries: int = 3, stop: bool = True, service: str = "") -> dict:
     """Set or clear the check a group's hosts must pass after patching."""
     g = await _group(group_id)
     url, timeout, retries = _checked_health(url, timeout, retries)
+    service = _checked_service(service)
     await db.execute("""UPDATE groups SET health_url = %s, health_timeout = %s, health_retries = %s,
-                               health_stop = %s WHERE id = %s""", url, timeout, retries, bool(stop), group_id)
-    await db.audit(who.actor, f"{'Set' if url else 'Removed'} the health check of group {g['name']}")
-    return {"group_id": group_id, "url": url}
+                               health_stop = %s, health_service = %s WHERE id = %s""",
+                     url, timeout, retries, bool(stop), service, group_id)
+    cleared = not (url or service)
+    await db.audit(who.actor, f"{'Removed' if cleared else 'Set'} the health check of group {g['name']}")
+    return {"group_id": group_id, "url": url, "service": service}
 
 
 @action("groups.test_health", "admin")

@@ -39,7 +39,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pkgops  # noqa: E402
 
-AGENT_VERSION = "0.4.5"
+AGENT_VERSION = "0.4.6"
 AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 # The files a self-update may replace; the server can't name any other path.
 # The '.prev' copies and the wrapper are deliberately not in this set: they're
@@ -315,6 +315,8 @@ class Agent:
                         return pkgops.op_apply(sel, logger)
                     if op == "preflight":
                         return pkgops.op_preflight(args.get("min_free_mb"), logger)
+                    if op == "service_check":
+                        return pkgops.op_service(args.get("name"), logger)
                     if op == "auto_off":
                         return pkgops.op_auto_off(logger)
                     if op == "agent_update":

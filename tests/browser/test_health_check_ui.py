@@ -48,3 +48,29 @@ def test_set_try_and_save_a_health_check(page, base_url, width):
     assert page.evaluate("document.documentElement.scrollWidth") <= width
     if os.environ.get("SHOTS"):
         page.screenshot(path=Path(os.environ["SHOTS"]) / f"health-{width}.png", full_page=True)
+
+
+@pytest.mark.parametrize("width", [1280, 390, 360])
+def test_service_name_sits_under_the_url(page, base_url, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{base_url}/settings/groups/1/patching")
+    service = page.get_by_label("Service name")
+    assert service.is_visible()
+    assert service.bounding_box()["y"] > page.get_by_label("URL").bounding_box()["y"]
+    box = service.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= width
+
+    service.fill("nginx -x")  # a space and a dash at the start are refused, before anything is saved
+    page.get_by_role("button", name="Save").click()
+    assert page.get_by_text("Service name: letters, digits").is_visible()
+    page.goto(f"{base_url}/settings/groups/1/patching")
+    assert page.get_by_label("Service name").input_value() == ""
+
+    page.get_by_label("Service name").fill("nginx")
+    page.get_by_role("button", name="Save").click()
+    assert page.get_by_text("Saved.").is_visible()
+    page.goto(f"{base_url}/settings/groups/1/patching")
+    assert page.get_by_label("Service name").input_value() == "nginx"
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    if os.environ.get("SHOTS"):
+        page.screenshot(path=Path(os.environ["SHOTS"]) / f"service-name-{width}.png", full_page=True)

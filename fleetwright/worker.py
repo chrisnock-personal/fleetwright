@@ -99,6 +99,20 @@ async def _reboot_ssh(host: dict, tlog: TaskLog) -> tuple[bool, str]:
     return False, f"didn't come back within {config.REBOOT_WAIT // 60} min of rebooting"
 
 
+def ssh_service_probe(host: dict) -> health.ServiceProbe:
+    """Asks an SSH host whether a service runs, with the pkgops copy installed there.
+    A copy that predates the check doesn't know the operation: not checked."""
+    async def probe(name: str, timeout: int) -> tuple[bool, str]:
+        async def quiet(text: str) -> None:
+            pass
+
+        result = await sshrun.run_pkgops(host, "service", {"name": name}, quiet)
+        if not result.get("ok") and "unknown operation" in str(result.get("error", "")):
+            return False, "not checked: this host's pkgops needs an update"
+        return bool(result.get("ok")), str(result.get("state") or result.get("error") or "failed")[:200]
+    return probe
+
+
 async def run_ssh_task(task: dict) -> None:
     host = await db.fetchone("SELECT * FROM hosts WHERE id = %s", task["host_id"])
     tlog = TaskLog(task["id"])
@@ -131,7 +145,7 @@ async def run_ssh_task(task: dict) -> None:
                 check = await health.for_host(host["id"]) if ok else None
                 if check:
                     await db.execute("UPDATE tasks SET detail = %s WHERE id = %s", health.CHECKING, task["id"])
-                    result["health"] = await health.run(check, tlog.line)
+                    result["health"] = await health.run(check, tlog.line, service_probe=ssh_service_probe(host))
                     if not result["health"]["ok"]:
                         ok, detail = False, f"Health check failed: {result['health']['detail']} ({detail})"
         elif task["op"] == "reboot":
