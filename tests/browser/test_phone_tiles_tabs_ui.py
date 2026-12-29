@@ -6,10 +6,11 @@ Runs against the same sample server and signed-in page as the notifications test
 """
 
 import pytest
-from playwright.sync_api import expect
 
 import test_notifications_ui
 
+# Skips the module where Playwright isn't installed, as the other browser tests do.
+expect = test_notifications_ui.playwright_sync.expect
 base_url = test_notifications_ui.base_url
 page = test_notifications_ui.page
 
