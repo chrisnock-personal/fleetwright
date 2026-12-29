@@ -94,7 +94,7 @@ def test_yoyo_loads_every_sql_migration():
                    "0004.ssh-known-hosts", "0005.phased-updates", "0006.login-state",
                    "0007.asap-policies", "0008.snap-hold-ownership", "0009.session-version",
                    "0010.reenrol-window", "0011.security-since", "0012.group-health-check",
-                   "0013.reboot-required-since"}
+                   "0013.reboot-required-since", "0014.group-health-service"}
     assert not list(db.MIGRATIONS_DIR.glob("*.rollback.sql"))  # forward-only by design
     for migration in migrations:
         migration.load()

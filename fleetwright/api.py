@@ -733,6 +733,8 @@ class HealthCheckIn(Body):
     timeout: int = Field(30, ge=1, le=120, description="Seconds")
     retries: int = Field(3, ge=0, le=20)
     stop: bool = Field(True, description="Stop the run when the check fails")
+    service: str = Field("", max_length=100, description="Service name to check on each host, e.g. nginx. "
+                                                         "Empty for none")
 
 
 class HealthTestIn(Body):

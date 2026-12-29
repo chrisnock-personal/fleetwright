@@ -9,6 +9,9 @@
   <div class="field"><label for="hurl">URL</label>
     <input class="input mono" id="hurl" name="url" value="{{ form.url }}" placeholder="https://app.example.net/health" autocomplete="off" spellcheck="false">
     <span class="help">Asked by the FleetWright server after each host is patched (and rebooted). A 2xx answer passes. <code>{host}</code> becomes that host's address. Leave empty for no check. Don't put passwords or tokens in it.</span></div>
+  <div class="field"><label for="hservice">Service name</label>
+    <input class="input mono" id="hservice" name="service" value="{{ form.service }}" placeholder="nginx" autocomplete="off" spellcheck="false">
+    <span class="help">A service that must be running on each patched host, with or without a URL. Letters, digits, dots, dashes and underscores only. Leave empty for none.</span></div>
   <div class="form-grid">
     <div class="field"><label for="htimeout">Timeout (seconds)</label><input class="input" id="htimeout" name="timeout" value="{{ form.timeout }}" inputmode="numeric"></div>
     <div class="field"><label for="hretries">Retries</label><input class="input" id="hretries" name="retries" value="{{ form.retries }}" inputmode="numeric">
@@ -16,6 +19,7 @@
   </div>
   <label class="check"><input type="checkbox" name="stop" value="1" {{ 'checked' if form.stop }}> Stop the batch if the check fails</label>
   <p class="hint">No more hosts start in that run. Unticked, the failed host counts toward the run's failure limit.</p>
+  {% if form.service %}<p class="hint">Run check now tries the URL only. The service is checked on each host during patching.</p>{% endif %}
   {# Save comes first in the page so Enter saves; it is drawn on the right. #}
   <div class="actions-row" style="flex-direction:row-reverse;justify-content:flex-end">
     <button class="btn primary" type="submit" name="action" value="save">Save</button>

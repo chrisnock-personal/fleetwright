@@ -40,7 +40,8 @@ def sample_channels():
 
 def sample_groups():
     return [{"id": 1, "name": "web-tier", "description": "Public web servers", "hosts": 12, "health_url": "",
-             "health_timeout": 30, "health_retries": 3, "health_stop": True, "last_run": None}]
+             "health_service": "", "health_timeout": 30, "health_retries": 3, "health_stop": True,
+             "last_run": None}]
 
 
 STORE = {"channels": sample_channels(), "groups": sample_groups()}
@@ -115,8 +116,9 @@ async def execute(sql, *args):
         return 1
     if sql.lstrip().startswith("UPDATE groups SET health_url"):
         for g in STORE["groups"]:
-            if g["id"] == args[4]:
-                g.update(health_url=args[0], health_timeout=args[1], health_retries=args[2], health_stop=args[3])
+            if g["id"] == args[5]:
+                g.update(health_url=args[0], health_timeout=args[1], health_retries=args[2], health_stop=args[3],
+                         health_service=args[4])
                 g["last_run"] = {"id": 41, "title": "Weekly security patches for the web tier", "checked": 12,
                                  "passed": 12, "batches_held": 0}
                 return 1

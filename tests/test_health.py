@@ -145,7 +145,7 @@ def test_agent_apply_waits_for_the_check(monkeypatch, passes):
     async def for_host(host_id):
         return check("http://unused.invalid/")
 
-    async def run_check(c, line):
+    async def run_check(c, line, service_probe=None):
         return {"ok": passes, "detail": "HTTP 200" if passes else "HTTP 503", "stop": True, "group_id": 4}
 
     async def execute(sql, *args):

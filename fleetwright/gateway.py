@@ -49,6 +49,9 @@ NAME_OK = re.compile(r"[^A-Za-z0-9._-]+")
 SSH_USER_OK = re.compile(r"^[A-Za-z0-9_.-]+$")
 BUNDLE_FILES = ("fleetwright_agent.py", "pkgops.py")
 RESTARTING = "restarting agent"   # a running agent_update task waiting for the new agent to say hello
+SERVICE_PREFIX = "svc-"           # task ids of service queries the server asks for (not tasks)
+# Service queries waiting for an answer: id -> (host id, future).
+service_waits: dict[str, tuple[int, asyncio.Future]] = {}
 
 
 def agent_bundle() -> dict:
@@ -459,6 +462,12 @@ async def handle(conn: AgentConn, msg: dict) -> None:
         if task:
             await fleet.append_log(task["id"], str(msg.get("text", ""))[:200_000])
     elif kind == "result":
+        tid = str(msg.get("task_id") or "")
+        if tid.startswith(SERVICE_PREFIX):
+            waiting = service_waits.get(tid)
+            if waiting and waiting[0] == hid and not waiting[1].done():
+                waiting[1].set_result(msg.get("result") or {})
+            return
         task = await _own_task(hid, msg.get("task_id"))
         if task:
             await task_result(conn, task, msg.get("result") or {})
@@ -533,12 +542,37 @@ async def finish_apply(task: dict, detail: str, result: Optional[dict] = None) -
     job.add_done_callback(checks.discard)
 
 
+def agent_service_probe(host_id: int) -> health.ServiceProbe:
+    """Asks the host's agent whether a service runs. An agent that predates the check
+    refuses the operation; that is reported as not checked, which fails the check."""
+    async def probe(name: str, timeout: int) -> tuple[bool, str]:
+        conn = connected.get(host_id)
+        if conn is None:
+            return False, "the agent isn't connected"
+        req = f"{SERVICE_PREFIX}{secrets.token_hex(8)}"
+        fut = asyncio.get_running_loop().create_future()
+        service_waits[req] = (host_id, fut)
+        try:
+            await conn.send({"type": "task", "task_id": req, "op": "service_check", "args": {"name": name}})
+            result = await asyncio.wait_for(fut, timeout + 30)
+        except asyncio.TimeoutError:
+            return False, "the agent didn't answer"
+        except Exception as e:  # noqa: BLE001 - a failed check, not a crash
+            return False, f"couldn't ask the agent: {type(e).__name__}"
+        finally:
+            service_waits.pop(req, None)
+        if not result.get("ok") and "isn't allowed" in str(result.get("error", "")):
+            return False, "not checked: this agent needs an update"
+        return bool(result.get("ok")), str(result.get("state") or result.get("error") or "failed")[:200]
+    return probe
+
+
 async def _checked_finish(task: dict, check: dict, detail: str, result: Optional[dict]) -> None:
     async def line(text: str) -> None:
         await fleet.append_log(task["id"], _stamp(text))
 
     try:
-        outcome = await health.run(check, line)
+        outcome = await health.run(check, line, service_probe=agent_service_probe(task["host_id"]))
     except Exception as e:  # noqa: BLE001 - a task must always finish
         log.exception("health check for task %s crashed", task["id"])
         outcome = {"ok": False, "detail": type(e).__name__, "stop": check["health_stop"],

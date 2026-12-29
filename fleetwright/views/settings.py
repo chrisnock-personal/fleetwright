@@ -102,9 +102,11 @@ async def group_health_page(request: Request, gid: int):
 async def group_health_save(request: Request, gid: int):
     form = await form_data(request)
     back = f"/settings/groups/{gid}/patching"
-    values = {"url": str(form.get("url", "")).strip(), "timeout": str(form.get("timeout", "")),
-              "retries": str(form.get("retries", "")), "stop": bool(form.get("stop"))}
+    values = {"url": str(form.get("url", "")).strip(), "service": str(form.get("service", "")).strip(),
+              "timeout": str(form.get("timeout", "")), "retries": str(form.get("retries", "")),
+              "stop": bool(form.get("stop"))}
     if form.get("action") == "test":
+        # The service name is only checked on hosts during patching, so a try covers the URL.
         r, bounce = await attempt(request, admin.test_group_health(who(request), gid, values["url"],
                                                                     values["timeout"]), back)
         if bounce:
@@ -113,7 +115,7 @@ async def group_health_save(request: Request, gid: int):
         return _health_page(request, await admin.group_health(who(request), gid), values, r)
     r, bounce = await attempt(request, admin.save_group_health(who(request), gid, **values), back)
     if r:
-        flash(request, "Saved." if r["url"] else "Saved. This group has no health check now.")
+        flash(request, "Saved." if (r["url"] or r["service"]) else "Saved. This group has no health check now.")
     return bounce or redirect(back)
 
 

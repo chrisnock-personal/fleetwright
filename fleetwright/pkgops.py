@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-VERSION = "0.3.9"
+VERSION = "0.3.10"
 RESULT_PREFIX = "FWRESULT "
 # An id for this installation, made after install time. A container image's
 # /etc/machine-id can be copied from its template; this file normally isn't.
@@ -1063,6 +1063,26 @@ def op_apply(selection: dict, log=_print_log) -> dict:
     return dict(after_scan, changes=changes, planned=len(chosen), skipped=skip_out)
 
 
+SERVICE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
+
+
+def op_service(name: Any, log=_print_log) -> dict:
+    """Is this one service running? Only the state is reported; nothing is changed.
+    The name goes to systemctl as one argument, never through a shell."""
+    if not isinstance(name, str) or not SERVICE_NAME.fullmatch(name):
+        raise OpError("bad service name")
+    log(f"$ systemctl is-active {name}")
+    try:
+        out = subprocess.run(["systemctl", "is-active", "--", name], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=30, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise OpError(f"can't ask systemd: {type(e).__name__}") from None
+    state = (out.stdout or "").strip().splitlines()[:1]
+    state = state[0] if state else "unknown"
+    log(f"  {state}")
+    return {"ok": state == "active", "state": state[:200]}
+
+
 def op_reboot(log=_print_log) -> dict:
     log("▸ reboot in 5 seconds")
     boot_id = _read("/proc/sys/kernel/random/boot_id")
@@ -1099,6 +1119,11 @@ def main(argv: list[str]) -> int:
             result = op_apply(json.loads(argv[1]) if len(argv) > 1 else {"mode": "all"})
         elif op == "reboot":
             result = op_reboot()
+        elif op == "service":
+            arg = json.loads(argv[1]) if len(argv) > 1 and argv[1] else {}
+            if not isinstance(arg, dict):
+                raise OpError("bad service arguments")
+            result = op_service(arg.get("name"))
         elif op == "auto_off":
             result = op_auto_off()
         else:
