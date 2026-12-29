@@ -148,6 +148,23 @@ footer { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; j
 :root[data-theme="light"] { --border2: rgba(16,32,54,0.30); --off: #B8C4D4; }
 
 nav.sections a.current { background: var(--surface2); color: var(--text); font-weight: 600; }
+/* Top tabs: on desktop every tab shows inline, so the More wrapper is invisible. */
+nav.sections .nav-more, nav.sections .nav-more-list { display: contents; }
+nav.sections .nav-more-btn { display: none; }
+@media (max-width: 480px) {
+  /* Status tiles two to a row on a phone. */
+  .kpis.kpis-status { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpis.kpis-status .kpi { padding: 12px; }
+  .kpis.kpis-status .kpi .value { font-size: 28px; }
+  /* Top tabs: Overview, Hosts and Runs stay visible; the rest sit under More. */
+  nav.sections .nav-more { display: flex; margin-left: auto; }
+  nav.sections .nav-more-btn { display: flex; align-items: center; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; font-weight: 500; color: var(--text2); cursor: pointer; white-space: nowrap; }
+  nav.sections .nav-more-btn:hover { background: var(--surface2); color: var(--text); }
+  nav.sections .nav-more-btn.current { background: var(--surface2); color: var(--text); font-weight: 600; }
+  nav.sections .nav-more-list { display: none; position: fixed; right: 12px; z-index: 50; min-width: 180px; flex-direction: column; gap: 2px; padding: 6px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border2); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  nav.sections .nav-more.open .nav-more-list { display: flex; }
+  nav.sections .nav-more-list a { min-height: 44px; }
+}
 .who { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 4px; border: 1px solid var(--border); border-radius: 999px; }
 .who form { margin: 0; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface2); font-size: 13px; font-weight: 600; flex: none; }

@@ -28,7 +28,8 @@ def test_phone_header_is_one_row_and_the_title_is_on_the_first_screen(page, widt
     assert _height(page.locator("header.top")) <= 130  # brand row and section strip
     assert page.locator("main h1").bounding_box()["y"] < 390
     assert not page.locator("header .tools").is_visible()
-    assert page.locator("nav.sections a.current").bounding_box()["height"] >= 44
+    # The current section is in view: its tab, or More when the tab sits under More (Settings here).
+    assert page.locator("nav.sections .current").first.bounding_box()["height"] >= 44
     _no_side_scroll(page)
 
 
