@@ -11,7 +11,7 @@
     <span class="help">Asked by the FleetWright server after each host is patched (and rebooted). A 2xx answer passes. <code>{host}</code> becomes that host's address. Leave empty for no check. Don't put passwords or tokens in it.</span></div>
   <div class="field"><label for="hservice">Service name</label>
     <input class="input mono" id="hservice" name="service" value="{{ form.service }}" placeholder="nginx" autocomplete="off" spellcheck="false">
-    <span class="help">Used when the check is a service status query on the host (no URL). Checked strictly before use; letters, digits, dots, dashes and underscores only. Leave empty to use the URL only.</span></div>
+    <span class="help">A service that must be running on each patched host, with or without a URL. Letters, digits, dots, dashes and underscores only. Leave empty for none.</span></div>
   <div class="form-grid">
     <div class="field"><label for="htimeout">Timeout (seconds)</label><input class="input" id="htimeout" name="timeout" value="{{ form.timeout }}" inputmode="numeric"></div>
     <div class="field"><label for="hretries">Retries</label><input class="input" id="hretries" name="retries" value="{{ form.retries }}" inputmode="numeric">
